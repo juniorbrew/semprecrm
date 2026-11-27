@@ -213,6 +213,19 @@ describe('saveDepositRules', () => {
     expect(on.row()).toMatchObject({ deposit_mode: 'percent', deposit_percent: 30, hold_minutes: 30 })
   })
 
+  it('updates a connected row instead of upserting (Postgres checks the INSERT row, without the key, first)', async () => {
+    // Found on the local DB: the upsert always failed "deposit needs a key" for an already connected company.
+    const on = world({ settings: { asaas_env: 'sandbox', asaas_key_enc: 'enc-old', webhook_token_hash: hashToken('d'.repeat(64)) } })
+    const from = on.db.from.bind(on.db)
+    on.db.from = (table: string) => {
+      const q = from(table)
+      if (table === 'booking_payment_settings') q.upsert = () => { throw new Error('upsert would hit the CHECK in Postgres') }
+      return q
+    }
+    expect(await saveDepositRules(on.db, ACC, rules)).toEqual({ ok: true })
+    expect(on.row()).toMatchObject({ deposit_mode: 'percent', asaas_key_enc: 'enc-old' })
+  })
+
   it('"no deposit" can be saved without an Asaas', async () => {
     const w = world()
     expect(await saveDepositRules(w.db, ACC, { deposit_mode: 'none', deposit_fixed_cents: null, deposit_percent: null, hold_minutes: 20 })).toEqual({ ok: true })

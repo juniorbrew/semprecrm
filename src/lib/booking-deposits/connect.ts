@@ -163,7 +163,11 @@ export async function saveDepositRules(
   if (rules.deposit_mode !== 'none' && !current?.asaas_key_enc) {
     return { ok: false, status: 409, message: 'Conecte o Asaas da empresa antes de ligar o sinal.' }
   }
-  const res = await db.from('booking_payment_settings').upsert({ account_id: accountId, ...rules }, { onConflict: 'account_id' })
+  // Not an upsert: Postgres checks the INSERT row (without the key) against the CHECKs before it sees the
+  // conflict, so "deposit needs a key" would always refuse an existing, connected row.
+  const res = current
+    ? await db.from('booking_payment_settings').update(rules).eq('account_id', accountId)
+    : await db.from('booking_payment_settings').insert({ account_id: accountId, ...rules })
   if (res.error) return { ok: false, status: 500, message: 'Não foi possível salvar. Tente novamente.' }
   return { ok: true }
 }
