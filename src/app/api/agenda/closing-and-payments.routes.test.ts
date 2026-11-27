@@ -158,6 +158,26 @@ describe('fechar (POST)', () => {
   });
 });
 
+describe('closing: attendants and admins', () => {
+  it('an agent above 20% is refused before the database; an admin is not capped', async () => {
+    h.role = 'agent';
+    const over = { items: [{ label: 'Corte', cents: 8000 }], discount_cents: 2000, payments: [{ method: 'pix', cents: 6000 }] };
+    expect((await postFechar(post(over), params(EV))).status).toBe(400);
+    expect(h.rpcCalls).toHaveLength(0);
+    h.role = 'admin';
+    expect((await postFechar(post(over), params(EV))).status).toBe(200);
+  });
+
+  it('GET tells an agent the cap and lets an already-completed appointment without a closing be closed', async () => {
+    h.role = 'agent';
+    h.tables.calendar_events[0].status = 'completed';
+    const body = await (await getFechar(new Request('http://x/api'), params(EV))).json();
+    expect(body).toMatchObject({ can_close: true, discount_limit_pct: 20 });
+    h.role = 'admin';
+    expect((await (await getFechar(new Request('http://x/api'), params(EV))).json()).discount_limit_pct).toBeNull();
+  });
+});
+
 describe('fechar (GET)', () => {
   it('shows the price, the deposit situation and who may reopen; a viewer cannot', async () => {
     h.role = 'agent';

@@ -14,8 +14,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useLanguage } from "@/hooks/use-language";
-import { parsePriceToCents } from "@/lib/agenda/ui";
-import { checkClosing, closingTotals, PAYMENT_METHODS, type PaymentMethod } from "@/lib/booking-deposits/closing-math";
+import { checkClosing, closingTotals, parseMoneyStrict, PAYMENT_METHODS, type PaymentMethod } from "@/lib/booking-deposits/closing-math";
 import { brl } from "@/lib/booking-deposits/money";
 
 import { agendaFetch } from "./use-agenda-config";
@@ -32,10 +31,12 @@ interface ClosingRow {
 interface Info {
   status: string;
   service: { name: string; price_cents: number | null } | null;
-  deposit: { cents: number; status: "pending" | "paid" | "refunded" | "kept" | "expired"; expires_at: string } | null;
+  deposit: { cents: number; status: "pending" | "paid" | "refunded" | "kept" | "expired" | "refund_failed"; expires_at: string } | null;
   closing: ClosingRow | null;
   can_close: boolean;
   can_reopen: boolean;
+  /** An attendant (agent) may give at most this % of the items as a discount; null = no cap. */
+  discount_limit_pct?: number | null;
 }
 
 interface ItemDraft {
@@ -50,10 +51,8 @@ interface PayDraft {
 const SELECT_CLASS =
   "h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-60";
 
-const toCents = (v: string): number => {
-  const c = parsePriceToCents(v);
-  return c != null && c >= 0 ? c : 0;
-};
+/** null = the person typed something that is not money. It is never turned into 0. */
+const fieldCents = (v: string, allowEmpty: boolean): number | null => (v.trim() ? parseMoneyStrict(v) : allowEmpty ? 0 : null);
 const toInput = (cents: number) => (cents / 100).toFixed(2).replace(".", ",");
 
 export function ClosingSection({
@@ -79,11 +78,13 @@ export function ClosingSection({
   const [pays, setPays] = useState<PayDraft[]>([]);
   const touchedPays = useRef(false);
 
-  const reload = async () => {
+  /** True when the screen now shows what the server has. A failed reload keeps what is on screen (never hides it). */
+  const reload = async (): Promise<boolean> => {
     try {
       setInfo(await agendaFetch<Info>(`/api/agenda/appointments/${eventId}/fechar`));
+      return true;
     } catch {
-      setInfo(null);
+      return false;
     }
   };
 
@@ -96,16 +97,21 @@ export function ClosingSection({
 
   const deposit = info?.deposit?.status === "paid" ? info.deposit.cents : 0;
   // Memoised apart: the "payment follows the total" effect below must not re-run when only the payments change.
-  const itemsBody = useMemo(() => items.map((i) => ({ label: i.label.trim(), cents: toCents(i.price) })), [items]);
-  const discountCents = toCents(discount);
+  const itemCents = useMemo(() => items.map((i) => fieldCents(i.price, false)), [items]);
+  const itemsBody = useMemo(() => items.map((i, k) => ({ label: i.label.trim(), cents: itemCents[k] ?? 0 })), [items, itemCents]);
+  const discountParsed = fieldCents(discount, true);
+  const discountCents = discountParsed ?? 0;
+  const payCents = pays.map((p) => fieldCents(p.amount, false));
   const body = useMemo(
     () => ({
       items: itemsBody,
       discount_cents: discountCents,
-      payments: pays.map((p) => ({ method: p.method, cents: toCents(p.amount) })).filter((p) => p.cents > 0),
+      payments: pays.map((p, k) => ({ method: p.method, cents: payCents[k] ?? 0 })).filter((p) => p.cents > 0),
     }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- payCents is derived from pays
     [itemsBody, discountCents, pays],
   );
+  const hasInvalidMoney = itemCents.some((c) => c == null) || discountParsed == null || payCents.some((c) => c == null || c <= 0);
   const totals = closingTotals(body, deposit);
   const lastMethod = pays[0]?.method ?? "pix";
 
@@ -126,6 +132,7 @@ export function ClosingSection({
     refunded: t("refunded"),
     kept: t("kept by the company"),
     expired: t("expired"),
+    refund_failed: t("refund not completed — return it manually"),
   };
 
   const start = () => {
@@ -137,7 +144,11 @@ export function ClosingSection({
     setOpen(true);
   };
 
-  const problem = body.items.some((i) => !i.label) ? t("Name every line.") : checkClosing(body, deposit);
+  const problem = hasInvalidMoney
+    ? t("Fix the amounts marked in red.")
+    : body.items.some((i) => !i.label)
+      ? t("Name every line.")
+      : checkClosing(body, deposit, info.discount_limit_pct ?? null);
 
   const close = async () => {
     if (problem) return setError(problem);
@@ -147,8 +158,21 @@ export function ClosingSection({
       await agendaFetch(`/api/agenda/appointments/${eventId}/fechar`, { method: "POST", body: JSON.stringify(body) });
       toast.success(t("Bill closed"));
       setOpen(false);
-      await reload();
       onStatusChange("completed");
+      if (!(await reload())) {
+        // The bill IS closed: show it from what was sent, and say the screen could not be refreshed.
+        setInfo((cur) =>
+          cur
+            ? {
+                ...cur,
+                status: "completed",
+                can_close: false,
+                closing: { items: body.items, discount_cents: body.discount_cents, deposit_cents: deposit, total_cents: totals.total_cents, payments: body.payments, closed_at: new Date().toISOString() },
+              }
+            : cur,
+        );
+        setError(t("The bill was closed, but the screen could not be refreshed. Reload the page."));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : t("Could not save."));
     } finally {
@@ -163,8 +187,11 @@ export function ClosingSection({
       await agendaFetch(`/api/agenda/appointments/${eventId}/reabrir`, { method: "POST", body: "{}" });
       toast.success(t("Bill reopened"));
       setConfirmReopen(false);
-      await reload();
       onStatusChange("confirmed");
+      if (!(await reload())) {
+        setInfo((cur) => (cur ? { ...cur, status: "confirmed", closing: null, can_close: true, can_reopen: false } : cur));
+        setError(t("The bill was reopened, but the screen could not be refreshed. Reload the page."));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : t("Could not save."));
     } finally {
@@ -181,7 +208,11 @@ export function ClosingSection({
   return (
     <div className="grid gap-3">
       {info.deposit && (
-        <p className="text-sm" data-testid="deposit-line">
+        <p
+          className={info.deposit.status === "refund_failed" ? "text-sm font-medium text-destructive" : "text-sm"}
+          role={info.deposit.status === "refund_failed" ? "alert" : undefined}
+          data-testid="deposit-line"
+        >
           <span className="text-muted-foreground">{t("Deposit")}: </span>
           <span className="font-medium">{brl(info.deposit.cents)}</span> — {depositLabel[info.deposit.status] ?? info.deposit.status}
         </p>
@@ -276,6 +307,7 @@ export function ClosingSection({
                   onChange={(e) => setItem(i, { price: e.target.value })}
                   inputMode="decimal"
                   aria-label={t("Price (R$)")}
+                  aria-invalid={itemCents[i] == null}
                   placeholder="0,00"
                 />
                 <Button
@@ -297,10 +329,13 @@ export function ClosingSection({
             </div>
           </fieldset>
 
-          <label className="grid max-w-[10rem] gap-1.5 text-xs font-medium text-muted-foreground">
-            {t("Discount (R$)")}
-            <Input value={discount} onChange={(e) => setDiscount(e.target.value)} inputMode="decimal" placeholder="0,00" />
-          </label>
+          <div className="grid max-w-[14rem] gap-1.5 text-xs font-medium text-muted-foreground">
+            <label htmlFor="closing-discount">{t("Discount (R$)")}</label>
+            <Input id="closing-discount" value={discount} onChange={(e) => setDiscount(e.target.value)} inputMode="decimal" placeholder="0,00" aria-invalid={discountParsed == null} />
+            {info.discount_limit_pct != null && (
+              <span className="font-normal">{t("Up to {pct}% of the items for attendants.").replace("{pct}", String(info.discount_limit_pct))}</span>
+            )}
+          </div>
 
           <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5 text-sm">
             <dt className="text-muted-foreground">{t("Subtotal")}</dt>
@@ -338,7 +373,14 @@ export function ClosingSection({
                       </option>
                     ))}
                   </select>
-                  <Input value={p.amount} onChange={(e) => setPay(i, { amount: e.target.value })} inputMode="decimal" aria-label={t("Amount (R$)")} placeholder="0,00" />
+                  <Input
+                    value={p.amount}
+                    onChange={(e) => setPay(i, { amount: e.target.value })}
+                    inputMode="decimal"
+                    aria-label={t("Amount (R$)")}
+                    aria-invalid={payCents[i] == null || payCents[i] === 0}
+                    placeholder="0,00"
+                  />
                   <Button
                     type="button"
                     size="icon-sm"

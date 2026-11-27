@@ -29,6 +29,20 @@ export const closingSchema = z.object({
 })
 export type ClosingInput = z.infer<typeof closingSchema>
 
+/**
+ * A money field typed by a person: "80", "80,50", "R$ 1.234,56". Anything else (letters, two commas, a minus) is
+ * null = INVALID, never zero: a typo must not silently become a free item. Empty is the caller's choice.
+ */
+export function parseMoneyStrict(input: string): number | null {
+  const t = input.replace(/^\s*R\$\s*/i, '').trim()
+  let normal: string | null = null
+  if (/^\d+([.,]\d{1,2})?$/.test(t)) normal = t.replace(',', '.')
+  else if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(t)) normal = t.replace(/\./g, '').replace(',', '.')
+  if (normal === null) return null
+  const cents = Math.round(Number(normal) * 100)
+  return Number.isFinite(cents) && cents >= 0 && cents <= MAX_LINE_CENTS ? cents : null
+}
+
 export interface ClosingTotals {
   subtotal_cents: number
   discount_cents: number

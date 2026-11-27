@@ -53,7 +53,7 @@ describe('BookingPaymentsSettings', () => {
     expect(screen.getByText('Não conectado')).toBeTruthy()
     const key = screen.getByLabelText('Chave de API do Asaas') as HTMLInputElement
     expect(key.type).toBe('password')
-    expect(key.autocomplete).toBe('off')
+    expect(key.autocomplete).toBe('new-password')
     expect((screen.getByRole('button', { name: 'Conectar' }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByLabelText('Valor fixo') as HTMLInputElement).disabled).toBe(true)
     expect(screen.getByText('Conecte o seu Asaas para ligar o sinal.')).toBeTruthy()
@@ -103,6 +103,18 @@ describe('BookingPaymentsSettings', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Salvar regras do sinal' }))
     })
     expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ deposit_mode: 'percent', deposit_fixed_cents: null, deposit_percent: 30, hold_minutes: 45 })
+  })
+
+  it('a percent deposit says from which price a service has a deposit at all', async () => {
+    stub({ ...off, connected: true, env: 'production' })
+    await mount()
+    fireEvent.click(screen.getByLabelText('% do preço do serviço'))
+    fireEvent.change(screen.getByLabelText('Porcentagem do preço (%)'), { target: { value: '10' } })
+    expect(screen.getByRole('note').textContent).toMatch(/abaixo de R\$\s9,95 ficam sem sinal/)
+    fireEvent.change(screen.getByLabelText('Porcentagem do preço (%)'), { target: { value: '30' } })
+    expect(screen.getByRole('note').textContent).toMatch(/abaixo de R\$\s3,32 ficam sem sinal/)
+    fireEvent.change(screen.getByLabelText('Porcentagem do preço (%)'), { target: { value: '100' } })
+    expect(screen.queryByRole('note')).toBeNull()
   })
 
   it('a fixed deposit goes as cents, and under R$ 1,00 is refused', async () => {

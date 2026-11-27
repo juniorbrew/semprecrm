@@ -2,12 +2,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 
-import { CpfStep, maskCpf, PixPay, type PixDeposit } from './deposit-pay'
+import { CpfStep, GONE_MESSAGES, maskCpf, PixPay, policySentence, type PixDeposit } from './deposit-pay'
 
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+describe('policySentence', () => {
+  it('is a sentence only when there is a window to talk about', () => {
+    expect(policySentence(2)).toBe('Cancelando com menos de 2 h de antecedência, o sinal não é devolvido.')
+    expect(policySentence(null)).toBeNull()
+    expect(policySentence(0)).toBeNull()
+  })
 })
 
 describe('maskCpf', () => {
@@ -24,7 +32,7 @@ describe('maskCpf', () => {
 describe('CpfStep', () => {
   const setup = (over: Partial<Parameters<typeof CpfStep>[0]> = {}) => {
     const onSubmit = vi.fn()
-    render(<CpfStep summary="Corte — segunda" cents={2400} holdMinutes={30} busy={false} error={null} onSubmit={onSubmit} {...over} />)
+    render(<CpfStep summary="Corte — segunda" cents={2400} holdMinutes={30} changeLimitHours={2} busy={false} error={null} onSubmit={onSubmit} {...over} />)
     return onSubmit
   }
 
@@ -32,6 +40,17 @@ describe('CpfStep', () => {
     setup()
     expect(screen.getByRole('heading', { name: /Sinal de R\$\s24,00 para confirmar/ })).toBeTruthy()
     expect(screen.getByText(/reservado por 30 minutos/)).toBeTruthy()
+  })
+
+  it('says the cancel policy BEFORE paying, and omits it when customers cannot cancel', () => {
+    setup()
+    expect(screen.getByText('Cancelando com menos de 2 h de antecedência, o sinal não é devolvido.')).toBeTruthy()
+    cleanup()
+    setup({ changeLimitHours: null })
+    expect(screen.queryByText(/Cancelando com menos de/)).toBeNull()
+    cleanup()
+    setup({ changeLimitHours: 0 })
+    expect(screen.queryByText(/Cancelando com menos de/)).toBeNull()
   })
 
   it('explains why the CPF is asked and that it is not kept', () => {
@@ -90,9 +109,16 @@ describe('PixPay', () => {
   }
 
   const mount = (initial: PixDeposit | null, fns = { onPaid: vi.fn(), onGone: vi.fn() }) => {
-    render(<PixPay slug="barbearia" appointmentId="11111111-1111-4111-8111-111111111111" initial={initial} {...fns} />)
+    render(<PixPay slug="barbearia" appointmentId="11111111-1111-4111-8111-111111111111" initial={initial} changeLimitHours={2} {...fns} />)
     return fns
   }
+
+  it('repeats the cancel policy on the Pix screen', () => {
+    vi.useFakeTimers()
+    stubFetch({ body: pending() })
+    mount(pending())
+    expect(screen.getByText('Cancelando com menos de 2 h de antecedência, o sinal não é devolvido.')).toBeTruthy()
+  })
 
   it('shows the QR, the copy-and-paste code, the time left and a status line', () => {
     vi.useFakeTimers()
@@ -166,7 +192,7 @@ describe('PixPay', () => {
     await act(async () => {
       vi.advanceTimersByTime(3100)
     })
-    expect(fns.onGone).toHaveBeenCalledTimes(1)
+    expect(fns.onGone).toHaveBeenCalledWith('expired')
 
     cleanup()
     stubFetch({ body: { ...pending({ pix_payload: null, pix_qr: null }), status: 'expired', appointment: 'cancelled' } })
@@ -174,7 +200,29 @@ describe('PixPay', () => {
     await act(async () => {
       vi.advanceTimersByTime(3100)
     })
-    expect(second.onGone).toHaveBeenCalledTimes(1)
+    expect(second.onGone).toHaveBeenCalledWith('expired')
+  })
+
+  it('says WHY it gave up: the sign-in ended, the deposit was refunded, the company kept it', async () => {
+    const cases: [{ status?: number; body: unknown }, string][] = [
+      [{ status: 401, body: { signed_out: true } }, 'session'],
+      [{ body: { ...pending({ pix_payload: null, pix_qr: null }), status: 'refunded', appointment: 'cancelled' } }, 'refunded'],
+      [{ body: { ...pending({ pix_payload: null, pix_qr: null }), status: 'kept', appointment: 'cancelled' } }, 'kept'],
+    ]
+    for (const [answer, reason] of cases) {
+      cleanup()
+      vi.useFakeTimers()
+      stubFetch(answer)
+      const fns = mount(pending())
+      await act(async () => {
+        vi.advanceTimersByTime(3100)
+      })
+      expect(fns.onGone).toHaveBeenCalledWith(reason)
+      vi.useRealTimers()
+    }
+    expect(GONE_MESSAGES.refunded).toMatch(/devolvido/)
+    expect(GONE_MESSAGES.kept).toMatch(/não é devolvido/)
+    expect(GONE_MESSAGES.session).toMatch(/sessão/)
   })
 
   it('keeps trying through a lost connection and says so', async () => {
@@ -193,6 +241,40 @@ describe('PixPay', () => {
     })
     expect(f.mock.calls.length).toBeGreaterThanOrEqual(2)
     expect(fns.onGone).not.toHaveBeenCalled()
+  })
+
+  it('when the first load fails it says "Sem conexão", not "Carregando" forever, then recovers', async () => {
+    vi.useFakeTimers()
+    let fail = true
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        if (fail) throw new Error('offline')
+        return new Response(JSON.stringify({ ...pending(), appointment: 'scheduled' }))
+      }),
+    )
+    mount(null)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10)
+    })
+    expect(screen.getByRole('status').textContent).toMatch(/Sem conexão/)
+    fail = false
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4100)
+    })
+    expect(screen.getByAltText('QR Code do Pix')).toBeTruthy()
+  })
+
+  it('the "copied" timer is cleaned up when the screen goes away', async () => {
+    vi.useFakeTimers()
+    stubFetch({ body: pending() })
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn(async () => undefined) } })
+    mount(pending())
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Copiar código/ }))
+    })
+    cleanup()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('coming back from "Meus horários" (no initial data) loads the Pix first', async () => {

@@ -197,6 +197,82 @@ describe('ClosingSection', () => {
     })
   })
 
+  it('a refund that never completed is shown to staff as an alert: return it manually', async () => {
+    stub(info({ deposit: { cents: 2400, status: 'refund_failed', expires_at: 'x' }, can_close: false }))
+    await mount()
+    const line = screen.getByTestId('deposit-line')
+    expect(line.getAttribute('role')).toBe('alert')
+    expect(line.textContent).toMatch(/Estorno não concluído — devolva manualmente/)
+  })
+
+  it('a typo in a price is invalid and blocks closing; it never becomes zero', async () => {
+    stub(info())
+    await mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar conta' }))
+    const price = screen.getAllByLabelText('Preço (R$)')[0] as HTMLInputElement
+    fireEvent.change(price, { target: { value: '8o,00' } })
+    expect(price.getAttribute('aria-invalid')).toBe('true')
+    expect((screen.getAllByRole('button', { name: 'Fechar conta' }).at(-1) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(price, { target: { value: '' } })
+    expect(price.getAttribute('aria-invalid')).toBe('true') // an empty price is not "free" either
+    expect((screen.getAllByRole('button', { name: 'Fechar conta' }).at(-1) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(price, { target: { value: '80,00' } })
+    expect(price.getAttribute('aria-invalid')).toBe('false')
+    // a bad discount or a bad payment amount blocks too
+    fireEvent.change(screen.getByLabelText('Desconto (R$)'), { target: { value: 'dez' } })
+    expect((screen.getAllByRole('button', { name: 'Fechar conta' }).at(-1) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Desconto (R$)'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Valor (R$)'), { target: { value: '8x' } })
+    expect((screen.getAllByRole('button', { name: 'Fechar conta' }).at(-1) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('an attendant sees the 20% cap and cannot close above it; an admin has none', async () => {
+    stub(info({ discount_limit_pct: 20 }))
+    await mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar conta' }))
+    expect(screen.getByText(/até 20% do total dos itens/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Desconto (R$)'), { target: { value: '16,01' } })
+    expect((screen.getAllByRole('button', { name: 'Fechar conta' }).at(-1) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('Desconto (R$)'), { target: { value: '16,00' } })
+    expect((screen.getAllByRole('button', { name: 'Fechar conta' }).at(-1) as HTMLButtonElement).disabled).toBe(false)
+    cleanup()
+    stub(info({ discount_limit_pct: null }))
+    await mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar conta' }))
+    fireEvent.change(screen.getByLabelText('Desconto (R$)'), { target: { value: '70,00' } })
+    expect((screen.getAllByRole('button', { name: 'Fechar conta' }).at(-1) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('an appointment already marked completed by hand, with no closing, can be closed', async () => {
+    stub(info({ status: 'completed', can_close: true }))
+    await mount()
+    expect(screen.getByRole('button', { name: 'Fechar conta' })).toBeTruthy()
+  })
+
+  it('when the reload fails AFTER closing, the section stays and shows the closed bill with a warning', async () => {
+    let posted = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+          posted = true
+          return new Response(JSON.stringify({ closing: {} }))
+        }
+        if (posted) throw new Error('offline')
+        return new Response(JSON.stringify(info()))
+      }),
+    )
+    const onStatus = await mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar conta' }))
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Fechar conta' }).at(-1)!)
+    })
+    await waitFor(() => expect(screen.getByText('Conta fechada')).toBeTruthy())
+    expect(screen.getByRole('alert').textContent).toMatch(/não conseguiu atualizar/)
+    expect(onStatus).toHaveBeenCalledWith('completed')
+    expect(screen.queryByRole('button', { name: 'Fechar conta' })).toBeNull()
+  })
+
   it('shows nothing when the information cannot be loaded (the dialog still works)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })))
     await mount()

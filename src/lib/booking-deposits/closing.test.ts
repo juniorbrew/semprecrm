@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { checkClosing, closeAppointment, closingSchema, closingTotals, ClosingError, reopenClosing, type ClosingInput } from './closing'
+import { discountLimitFor, parseMoneyStrict } from './closing-math'
 import { makeFakeDb } from '@/lib/lgpd/fake-db.test-helper'
 
 const ACC = '00000000-0000-4000-8000-00000000000a'
@@ -124,5 +125,55 @@ describe('closeAppointment / reopenClosing', () => {
     expect(w.rpcCalls[0]).toEqual({ fn: 'booking_reopen_closing', args: { p_account_id: ACC, p_event_id: EV, p_actor_id: USER } })
     const denied = world(undefined, () => ({ data: null, error: { code: '42501', message: 'forbidden' } }))
     await expect(reopenClosing(denied.db, { accountId: ACC, eventId: EV, actorId: USER })).rejects.toMatchObject({ status: 403 })
+  })
+})
+
+describe('parseMoneyStrict', () => {
+  it('reads money the way people type it', () => {
+    expect(parseMoneyStrict('80')).toBe(8000)
+    expect(parseMoneyStrict('80,5')).toBe(8050)
+    expect(parseMoneyStrict('80.50')).toBe(8050)
+    expect(parseMoneyStrict('R$ 1.234,56')).toBe(123456)
+    expect(parseMoneyStrict('0,01')).toBe(1)
+    expect(parseMoneyStrict(' 35 ')).toBe(3500)
+  })
+
+  it('a typo is invalid (null), never zero', () => {
+    for (const bad of ['', 'abc', '8o,00', '12abc', '1,2,3', '-5', '1.23.456', '80,555', '1e3', '99999999999']) {
+      expect(parseMoneyStrict(bad), bad).toBeNull()
+    }
+  })
+})
+
+describe('the agent discount cap', () => {
+  it('20% of the items for an agent, none for admin and owner', () => {
+    expect(discountLimitFor('agent')).toBe(20)
+    expect(discountLimitFor('admin')).toBeNull()
+    expect(discountLimitFor('owner')).toBeNull()
+  })
+
+  it('exactly 20% passes, one cent more does not', () => {
+    const b = (d: number) => bill({ discount_cents: d, payments: [{ method: 'pix', cents: 8000 - d }] })
+    expect(checkClosing(b(1600), 0, 20)).toBeNull()
+    expect(checkClosing(b(1601), 0, 20)).toMatch(/20%/)
+    expect(checkClosing(b(7000), 0, null)).toBeNull()
+  })
+
+  it('closeAppointment refuses an agent above the cap before the database, and passes the database refusal on', async () => {
+    const w = makeFakeDb({ booking_deposits: [] } as never, { rpc: () => ({ data: null, error: { code: 'AG018', message: 'x' } }) })
+    await expect(
+      closeAppointment(w.db, { accountId: ACC, eventId: EV, actorId: USER, body: bill({ discount_cents: 2000, payments: [{ method: 'pix', cents: 6000 }] }), maxDiscountPct: 20 }),
+    ).rejects.toMatchObject({ status: 400 })
+    expect(w.rpcCalls).toHaveLength(0)
+    await expect(closeAppointment(w.db, { accountId: ACC, eventId: EV, actorId: USER, body: bill() })).rejects.toMatchObject({ status: 403 })
+  })
+})
+
+describe('a closed appointment cannot be cancelled behind the bill', () => {
+  it('the database refusal (booking_closing_open) reads as a conflict with a message that says to reopen', async () => {
+    const { fromRpcError } = await import('@/lib/agenda/errors')
+    const e = fromRpcError({ code: 'AG016', message: 'booking_closing_open' })
+    expect(e.code).toBe('conflict')
+    expect(e.message).toMatch(/Reabra a conta/)
   })
 })

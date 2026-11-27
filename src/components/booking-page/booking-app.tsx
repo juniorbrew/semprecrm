@@ -17,7 +17,7 @@ import type { MyAppointment, PublicPage, PublicService, SessionInfo } from '@/li
 import { INSTALL_PROMPT_EVENT, INSTALL_PROMPT_KEY } from '@/lib/pwa/install-prompt'
 
 import { api } from './client-api'
-import { CpfStep, PixPay, type PixDeposit } from './deposit-pay'
+import { CpfStep, GONE_MESSAGES, PixPay, type PixDeposit } from './deposit-pay'
 
 type Step = 'service' | 'professional' | 'time' | 'confirm' | 'details' | 'deposit' | 'pay' | 'resume' | 'done'
 
@@ -486,6 +486,7 @@ function BookFlow({
           summary={`${service.name} — ${fmtWhen(slot.starts_at, page.timezone)}`}
           cents={service.deposit_cents}
           holdMinutes={page.deposit_hold_minutes}
+          changeLimitHours={page.rules.allow_cancel ? page.rules.change_limit_hours : null}
           busy={busy}
           error={error}
           onSubmit={(cpf) => void book(slot, draftDetails ?? undefined, cpf)}
@@ -497,15 +498,16 @@ function BookFlow({
           slug={page.slug}
           appointmentId={booked.id}
           initial={pix}
+          changeLimitHours={page.rules.allow_cancel ? page.rules.change_limit_hours : null}
           onPaid={(d) => {
             setPaidCents(d.cents)
             setStep('done')
           }}
-          onGone={() => {
+          onGone={(reason) => {
             keyRef.current = null
             setBooked(null)
             setPix(null)
-            setError('O tempo para pagar o sinal acabou e o horário foi liberado. Escolha o horário de novo.')
+            setError(GONE_MESSAGES[reason])
             setStep('time')
           }}
         />
@@ -1077,15 +1079,16 @@ function Mine({ page, signedIn, onSignedOut, onBook }: { page: PublicPage; signe
         slug={page.slug}
         appointmentId={payingFor.id}
         initial={null}
+        changeLimitHours={page.rules.allow_cancel ? page.rules.change_limit_hours : null}
         onBack={() => setPaying(null)}
         onPaid={() => {
           setPaying(null)
           setNotice('Sinal pago. Seu horário está confirmado!')
           load()
         }}
-        onGone={() => {
+        onGone={(reason) => {
           setPaying(null)
-          setNotice('O tempo para pagar o sinal acabou e o horário foi liberado.')
+          setNotice(GONE_MESSAGES[reason])
           load()
         }}
       />

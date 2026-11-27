@@ -70,6 +70,10 @@ export function BookingPaymentsSettings() {
   }
 
   const disabled = readOnly || connecting || saving;
+  // A percentage that rounds to under R$ 1,00 is no deposit (core.depositCents): say from which price it starts.
+  const pctNumber = Number(percent.trim());
+  const smallestPriceWithDeposit =
+    mode === 'percent' && Number.isInteger(pctNumber) && pctNumber >= 1 && pctNumber < 99 ? Math.ceil(9950 / pctNumber) : null;
   const envLabel = data.env === 'sandbox' ? t('tests') : t('production');
 
   const connect = async () => {
@@ -183,7 +187,7 @@ export function BookingPaymentsSettings() {
                 type="password"
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
-                autoComplete="off"
+                autoComplete="new-password"
                 spellCheck={false}
                 maxLength={400}
                 disabled={disabled}
@@ -233,6 +237,11 @@ export function BookingPaymentsSettings() {
               <label htmlFor="deposit-percent">{t('Percentage of the price (%)')}</label>
               <Input id="deposit-percent" value={percent} onChange={(e) => setPercent(e.target.value)} inputMode="numeric" placeholder="30" disabled={disabled} />
               <span className="text-xs text-muted-foreground">{t('A service without a price has no deposit.')}</span>
+              {smallestPriceWithDeposit != null && (
+                <span role="note" className="text-xs text-amber-700 dark:text-amber-300">
+                  {t('Services under {price} get no deposit (the minimum deposit is R$ 1.00).').replace('{price}', formatPrice(smallestPriceWithDeposit, language))}
+                </span>
+              )}
             </div>
           )}
           <div className="flex flex-col gap-1.5 text-sm">

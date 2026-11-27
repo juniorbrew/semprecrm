@@ -24,6 +24,23 @@ export interface PixDeposit {
   pix_qr: string | null
 }
 
+/** Why the Pix screen gave up: the hold ended, the sign-in ended, or the money was already settled after a cancel. */
+export type GoneReason = 'expired' | 'session' | 'refunded' | 'kept'
+
+export const GONE_MESSAGES: Record<GoneReason, string> = {
+  expired: 'O tempo para pagar o sinal acabou e o horário foi liberado. Escolha o horário de novo.',
+  session: 'Sua sessão terminou. Confirme seu celular de novo para continuar.',
+  refunded: 'O horário foi cancelado e o sinal foi devolvido no Pix.',
+  kept: 'O horário foi cancelado e o sinal não é devolvido.',
+}
+
+/** The cancel policy, said BEFORE paying; null when the page does not let customers cancel (or there is no window). */
+export function policySentence(changeLimitHours: number | null): string | null {
+  return changeLimitHours != null && changeLimitHours > 0
+    ? `Cancelando com menos de ${changeLimitHours} h de antecedência, o sinal não é devolvido.`
+    : null
+}
+
 export function maskCpf(input: string): string {
   const d = input.replace(/\D/g, '').slice(0, 11)
   return d
@@ -36,6 +53,7 @@ export function CpfStep({
   summary,
   cents,
   holdMinutes,
+  changeLimitHours,
   busy,
   error,
   onSubmit,
@@ -43,6 +61,8 @@ export function CpfStep({
   summary: string
   cents: number
   holdMinutes: number | null
+  /** change_limit_hours when customers may cancel, otherwise null (no sentence). */
+  changeLimitHours: number | null
   busy: boolean
   error: string | null
   onSubmit: (cpf: string) => void
@@ -64,6 +84,7 @@ export function CpfStep({
           Você paga o sinal por Pix e o horário fica garantido.
           {holdMinutes ? ` O horário fica reservado por ${holdMinutes} minutos enquanto você paga.` : ''}
         </p>
+        {policySentence(changeLimitHours) && <p className="mt-1 text-sm font-medium">{policySentence(changeLimitHours)}</p>}
       </div>
       <div className="flex flex-col gap-1.5 text-sm">
         <label htmlFor="deposit-cpf">Seu CPF</label>
@@ -111,6 +132,7 @@ export function PixPay({
   slug,
   appointmentId,
   initial,
+  changeLimitHours,
   onPaid,
   onGone,
   onBack,
@@ -118,9 +140,10 @@ export function PixPay({
   slug: string
   appointmentId: string
   initial: PixDeposit | null
+  changeLimitHours: number | null
   onPaid: (deposit: PixDeposit) => void
-  /** The hold ran out or the appointment is no longer there. */
-  onGone: () => void
+  /** The hold ran out, the sign-in ended, or the appointment was cancelled and the deposit settled. */
+  onGone: (reason: GoneReason) => void
   onBack?: () => void
 }) {
   const [dep, setDep] = useState<PixDeposit | null>(initial)
@@ -131,6 +154,8 @@ export function PixPay({
   useEffect(() => {
     callbacks.current = { onPaid, onGone }
   }, [onPaid, onGone])
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(copiedTimer.current), [])
 
   useEffect(() => {
     let alive = true
@@ -143,7 +168,8 @@ export function PixPay({
       const r = await api<PixDeposit & { appointment?: string }>(slug, `/sinal/${appointmentId}`)
       running = false
       if (!alive) return
-      if (r.status === 404 || r.data.signed_out) return callbacks.current.onGone()
+      if (r.data.signed_out) return callbacks.current.onGone('session')
+      if (r.status === 404) return callbacks.current.onGone('expired')
       if (r.ok) {
         setFailed(false)
         const next: PixDeposit = {
@@ -155,7 +181,9 @@ export function PixPay({
         }
         setDep(next)
         if (next.status === 'paid') return callbacks.current.onPaid(next)
-        if (next.status !== 'pending' || r.data.appointment === 'cancelled') return callbacks.current.onGone()
+        if (next.status === 'refunded') return callbacks.current.onGone('refunded')
+        if (next.status === 'kept') return callbacks.current.onGone('kept')
+        if (next.status !== 'pending' || r.data.appointment === 'cancelled') return callbacks.current.onGone('expired')
       } else {
         setFailed(true)
       }
@@ -184,7 +212,8 @@ export function PixPay({
     try {
       await navigator.clipboard.writeText(dep.pix_payload)
       setCopied(true)
-      setTimeout(() => setCopied(false), 3000)
+      clearTimeout(copiedTimer.current)
+      copiedTimer.current = setTimeout(() => setCopied(false), 3000)
     } catch {
       // The text is selectable in the box below: the customer can copy it by hand.
     }
@@ -192,8 +221,8 @@ export function PixPay({
 
   if (!dep) {
     return (
-      <p className="text-muted-foreground flex items-center gap-2 text-sm" aria-live="polite">
-        <Loader2 className="size-4 animate-spin" aria-hidden /> Carregando o Pix…
+      <p className="text-muted-foreground flex items-center gap-2 text-sm" role="status" aria-live="polite">
+        <Loader2 className="size-4 animate-spin" aria-hidden /> {failed ? 'Sem conexão. Tentando de novo…' : 'Carregando o Pix…'}
       </p>
     )
   }
@@ -212,6 +241,7 @@ export function PixPay({
           Pague o sinal de {formatPrice(dep.cents, 'pt-BR')} por Pix
         </h2>
         <p className="text-muted-foreground mt-1 text-sm">Abra o app do seu banco, escolha Pix e leia o QR Code ou cole o código.</p>
+        {policySentence(changeLimitHours) && <p className="mt-1 text-sm font-medium">{policySentence(changeLimitHours)}</p>}
       </div>
       {qr && (
         // eslint-disable-next-line @next/next/no-img-element -- a data: image from the company's Asaas; next/image cannot optimise it
