@@ -24,7 +24,7 @@ UPDATE profiles SET account_id = (SELECT acc_a FROM ctx), account_role = 'admin'
 
 WITH s AS (
   INSERT INTO lead_sources(account_id, name, token) VALUES
-    ((SELECT acc_a FROM ctx), 'Form A', 'tok-118-a'), ((SELECT acc_b FROM ctx), 'Form B', 'tok-118-b')
+    ((SELECT acc_a FROM ctx), 'Form A', repeat('a', 64)), ((SELECT acc_b FROM ctx), 'Form B', repeat('b', 64))
   RETURNING id, account_id)
 INSERT INTO lead_source_events(account_id, source_id, status, payload)
 SELECT account_id, id, 'ok', '{"name":"Lead","phone":"5511999999999"}' FROM s;
