@@ -63,6 +63,11 @@ export const AUDIT_ACTIONS = {
   BILLING_EXTRAS_CHARGE_REVERSED: 'billing.extras_charge_reversed',
   META_CHANNEL_TAKEN_OVER: 'meta_channel.taken_over',
   META_CHANNEL_LOST: 'meta_channel.lost',
+  BOOKING_PAYMENTS_CONNECTED: 'booking.payments_connected',
+  BOOKING_PAYMENTS_DISCONNECTED: 'booking.payments_disconnected',
+  BOOKING_DEPOSIT_SETTINGS_UPDATED: 'booking.deposit_settings_updated',
+  BOOKING_CLOSED: 'booking.closed',
+  BOOKING_REOPENED: 'booking.reopened',
 } as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[keyof typeof AUDIT_ACTIONS]
@@ -122,6 +127,11 @@ export const AUDIT_ACTION_LABELS: Record<Language, Record<AuditAction, string>> 
     'billing.extras_diff_settled': 'Cobrança da diferença de extras encerrada',
     'billing.extras_diff_expired': 'Cobrança da diferença de extras não paga (assinatura marcada como atrasada)',
     'billing.extras_charge_reversed': 'Cobrança de extras paga foi estornada (assinatura marcada como atrasada)',
+    'booking.payments_connected': 'Asaas da empresa conectado para receber o sinal',
+    'booking.payments_disconnected': 'Asaas da empresa desconectado',
+    'booking.deposit_settings_updated': 'Regras do sinal do agendamento alteradas',
+    'booking.closed': 'Conta de um atendimento fechada',
+    'booking.reopened': 'Conta de um atendimento reaberta',
   },
   'en-US': {
     'member.invited': 'Member invited',
@@ -166,6 +176,11 @@ export const AUDIT_ACTION_LABELS: Record<Language, Record<AuditAction, string>> 
     'billing.extras_diff_settled': 'Extras difference charge closed',
     'billing.extras_diff_expired': 'Extras difference charge unpaid (subscription marked past due)',
     'billing.extras_charge_reversed': 'Paid extras charge was reversed (subscription marked past due)',
+    'booking.payments_connected': 'Company Asaas connected to receive deposits',
+    'booking.payments_disconnected': 'Company Asaas disconnected',
+    'booking.deposit_settings_updated': 'Booking deposit rules changed',
+    'booking.closed': 'Bill of an appointment closed',
+    'booking.reopened': 'Bill of an appointment reopened',
   },
 }
 
@@ -366,6 +381,8 @@ export const AUDIT_ENTITY_LABELS: Record<Language, Record<string, string>> = {
     mfa: 'Verificação em duas etapas',
     ai_settings: 'Inteligência Artificial',
     ai_credential: 'Chave de API de IA',
+    appointment: 'Agendamento',
+    booking_payments: 'Pagamentos do agendamento',
   },
   'en-US': {
     account: 'Account',
@@ -383,6 +400,8 @@ export const AUDIT_ENTITY_LABELS: Record<Language, Record<string, string>> = {
     mfa: 'Two-step verification',
     ai_settings: 'Artificial Intelligence',
     ai_credential: 'AI API key',
+    appointment: 'Appointment',
+    booking_payments: 'Booking payments',
   },
 }
 
