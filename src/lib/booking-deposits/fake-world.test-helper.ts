@@ -43,6 +43,7 @@ export function makeFakeAsaas() {
     /** Refunds stay in progress instead of completing. */
     refundStaysPending: false,
     customerArgs: [] as unknown[],
+    dueDates: [] as string[],
   }
   const api: TenantAsaas = {
     async checkKey() {
@@ -56,6 +57,7 @@ export function makeFakeAsaas() {
     },
     async createPixPayment(input) {
       calls.push('createPixPayment')
+      state.dueDates.push(input.dueDate)
       if (state.failPayment) throw state.failPayment
       const id = `pay_${++state.payments}`
       payments.set(id, { id, customer: input.customer, value: input.value, status: 'PENDING' })
@@ -125,6 +127,7 @@ export function makeWorld(over: { settings?: Partial<PaymentSettings>; eventStat
     booking_deposits: [],
     booking_asaas_customers: [],
     booking_closings: [],
+    audit_log: [],
     contacts: [{ id: CONTACT, account_id: ACC, name: 'Ana Souza', phone: '+5511987654321' }],
     agenda_services: [{ id: 'svc1', account_id: ACC, name: 'Corte', price_cents: 8000 }],
     calendar_events: [{ id: EVENT, account_id: ACC, status: over.eventStatus ?? 'scheduled' }],

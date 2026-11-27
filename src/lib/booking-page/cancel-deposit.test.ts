@@ -137,6 +137,69 @@ describe('cancelForClient with a deposit', () => {
   })
 })
 
+describe('cancelForClient: the money follows the cancel, never the other way round', () => {
+  it('the cancel FAILS (agenda error): nothing was forfeited, the decision is undone, the deposit is still paid', async () => {
+    const { world, page: p } = setup({ startsInHours: 1, deposit: 'paid' })
+    const agenda = await import('@/lib/agenda/service')
+    vi.spyOn(agenda, 'setAppointmentStatus').mockRejectedValueOnce(new Error('agenda down'))
+    await expect(cancelForClient(world.db, p, session, EVENT, NOW)).rejects.toThrow('agenda down')
+    expect(world.deposit()).toMatchObject({ status: 'paid', cancel_decision: null })
+    expect(world.event().status).toBe('confirmed')
+    // A later cancel works normally and keeps it (outside the window).
+    expect(await cancelForClient(world.db, p, session, EVENT, NOW)).toEqual({ deposit: 'kept' })
+  })
+
+  it('the decision is stored BEFORE the cancel: a sweep between the two can never refund an outside-window deposit', async () => {
+    const { world, page: p } = setup({ startsInHours: 1, deposit: 'paid' })
+    const agenda = await import('@/lib/agenda/service')
+    vi.spyOn(agenda, 'setAppointmentStatus').mockImplementationOnce(async (_db, input) => {
+      expect(world.deposit()!.cancel_decision).toBe('keep')
+      world.tables.calendar_events[0].status = (input as { status: string }).status
+      return world.tables.calendar_events[0] as never
+    })
+    await cancelForClient(world.db, p, session, EVENT, NOW)
+    expect(world.asaas.calls.some((c) => c.startsWith('refundPayment'))).toBe(false)
+  })
+
+  it('pay-then-cancel-fast outside the window: the deposit was still "pending" here but Asaas says paid: kept, not refunded', async () => {
+    const { world, page: p } = setup({ startsInHours: 1, deposit: 'pending' })
+    world.asaas.payments.get('pay_1')!.status = 'RECEIVED'
+    world.tables.calendar_events[0].status = 'scheduled'
+    const r = await cancelForClient(world.db, p, session, EVENT, NOW)
+    expect(r).toEqual({ deposit: 'kept' })
+    expect(world.deposit()!.status).toBe('kept')
+    expect(world.asaas.calls.some((c) => c.startsWith('refundPayment'))).toBe(false)
+  })
+
+  it('pay-then-cancel-fast INSIDE the window: refunded', async () => {
+    const { world, page: p } = setup({ startsInHours: 5, deposit: 'pending' })
+    world.asaas.payments.get('pay_1')!.status = 'RECEIVED'
+    world.tables.calendar_events[0].status = 'scheduled'
+    expect(await cancelForClient(world.db, p, session, EVENT, NOW)).toEqual({ deposit: 'refunded' })
+    expect(world.deposit()!.status).toBe('refunded')
+  })
+
+  it('a payment that lands after an outside-window cancel of an unpaid deposit is kept (decision recorded first)', async () => {
+    const { world, page: p } = setup({ startsInHours: 1, deposit: 'pending' })
+    // Asaas still says PENDING at cancel time; the delete fails because the customer pays right then.
+    world.asaas.state.deleteFailsAndPays = true
+    await cancelForClient(world.db, p, session, EVENT, NOW)
+    expect(world.deposit()!.status).toBe('kept')
+    expect(world.asaas.calls.some((c) => c.startsWith('refundPayment'))).toBe(false)
+  })
+
+  it('refuses once the time has started, with or without a deposit; nothing moves', async () => {
+    for (const deposit of ['paid', null] as const) {
+      const { world, page: p } = setup({ startsInHours: -0.5, deposit })
+      await expect(cancelForClient(world.db, p, session, EVENT, NOW)).rejects.toMatchObject({ code: 'forbidden' })
+      expect(world.event().status).toBe('confirmed')
+      if (deposit) expect(world.deposit()!.status).toBe('paid')
+    }
+    const { world, page: p } = setup({ startsInHours: 0, deposit: 'paid' })
+    await expect(cancelForClient(world.db, p, session, EVENT, NOW)).rejects.toMatchObject({ code: 'forbidden' })
+  })
+})
+
 describe('listMine with a deposit', () => {
   it('shows the deposit and whether it would come back; a cancel after the window stays possible once it was paid', async () => {
     const { world, page: p } = setup({ startsInHours: 1, deposit: 'paid' })

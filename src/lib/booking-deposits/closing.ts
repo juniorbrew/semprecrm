@@ -15,7 +15,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { checkClosing, type ClosingInput, type PaymentMethod } from './closing-math'
 
-export { checkClosing, closingSchema, closingTotals, MAX_ITEMS, MAX_LINE_CENTS, MAX_PAYMENTS, PAYMENT_METHODS } from './closing-math'
+export { checkClosing, closingSchema, closingTotals, discountLimitFor, AGENT_DISCOUNT_LIMIT_PCT, MAX_ITEMS, MAX_LINE_CENTS, MAX_PAYMENTS, PAYMENT_METHODS } from './closing-math'
 export type { ClosingInput, ClosingTotals, PaymentMethod } from './closing-math'
 
 export interface ClosingRow {
@@ -41,6 +41,7 @@ export const CLOSING_ERRORS: Record<string, { status: number; message: string }>
   AG014: { status: 409, message: 'O sinal ainda está aguardando pagamento. Espere o pagamento ou o vencimento.' },
   AG015: { status: 400, message: 'Os valores do fechamento não conferem. Revise itens, desconto e formas de pagamento.' },
   AG016: { status: 409, message: 'A situação do fechamento mudou. Atualize a tela.' },
+  AG018: { status: 403, message: 'O desconto passa do limite do atendente (20% dos itens). Peça a um administrador.' },
 }
 
 export class ClosingError extends Error {
@@ -93,10 +94,10 @@ export async function openClosing(db: SupabaseClient, accountId: string, eventId
 /** Checks the sums (friendly message), then closes through the database function that re-checks permission and sums. */
 export async function closeAppointment(
   db: SupabaseClient,
-  input: { accountId: string; eventId: string; actorId: string; body: ClosingInput },
+  input: { accountId: string; eventId: string; actorId: string; body: ClosingInput; maxDiscountPct?: number | null },
 ): Promise<ClosingRow> {
   const deposit = await paidDepositCents(db, input.accountId, input.eventId)
-  const bad = checkClosing(input.body, deposit)
+  const bad = checkClosing(input.body, deposit, input.maxDiscountPct ?? null)
   if (bad) throw new ClosingError(bad, 400)
   const res = await db.rpc('booking_close_appointment', {
     p_account_id: input.accountId,

@@ -489,6 +489,42 @@ export async function settleOnCancel(
   return outcome
 }
 
+/**
+ * The TEAM cancelled (or marked a no-show): cancelled = the deposit goes back (an unpaid charge is removed); no-show =
+ * the company keeps it. Writes the audit record of every move of money, with the actor. Never throws: the status is
+ * already saved and the one-minute sweep finishes anything this could not.
+ */
+export async function settleAfterStaffStatus(
+  db: SupabaseClient,
+  deps: DepositDeps,
+  input: { accountId: string; eventId: string; status: string; actorUserId: string },
+): Promise<'refund' | 'keep' | 'void' | 'none'> {
+  if (input.status !== 'cancelled' && input.status !== 'no_show') return 'none'
+  try {
+    let outcome: 'refund' | 'keep' | 'void' | 'none'
+    if (input.status === 'cancelled') {
+      outcome = await settleOnCancel(db, deps, { accountId: input.accountId, eventId: input.eventId, actor: 'company', withinWindow: false })
+    } else {
+      const dep = await getDeposit(db, input.accountId, input.eventId)
+      outcome = dep && !(await hasOpenClosing(db, input.accountId, input.eventId)) && (await keepDeposit(db, dep)) ? 'keep' : 'none'
+    }
+    if (outcome === 'refund' || outcome === 'keep') {
+      await logAudit(db, {
+        accountId: input.accountId,
+        actorUserId: input.actorUserId,
+        action: outcome === 'refund' ? AUDIT_ACTIONS.BOOKING_DEPOSIT_REFUNDED : AUDIT_ACTIONS.BOOKING_DEPOSIT_KEPT,
+        entityType: 'appointment',
+        entityId: input.eventId,
+        metadata: { status: input.status },
+      })
+    }
+    return outcome
+  } catch (err) {
+    console.error('[agenda] deposit settle failed (the sweep retries):', err instanceof Error ? err.name : 'error')
+    return 'none'
+  }
+}
+
 // ------------------------------------------------------------
 // Charging at booking time
 // ------------------------------------------------------------

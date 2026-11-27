@@ -55,9 +55,19 @@ export function closingTotals(input: Pick<ClosingInput, 'items' | 'discount_cent
   }
 }
 
+/** An attendant (agent) may discount at most this share of the items; admin and owner have no cap. */
+export const AGENT_DISCOUNT_LIMIT_PCT = 20
+
+export function discountLimitFor(role: string): number | null {
+  return role === 'agent' ? AGENT_DISCOUNT_LIMIT_PCT : null
+}
+
 /** The first thing wrong with a bill, in Portuguese, or null when the database will take it. */
-export function checkClosing(input: ClosingInput, depositCents: number): string | null {
+export function checkClosing(input: ClosingInput, depositCents: number, maxDiscountPct: number | null = null): string | null {
   const t = closingTotals(input, depositCents)
+  if (maxDiscountPct != null && input.discount_cents * 100 > t.subtotal_cents * maxDiscountPct) {
+    return `O desconto passa de ${maxDiscountPct}% do total dos itens. Peça a um administrador.`
+  }
   if (t.total_cents < 0) {
     return depositCents > 0 && t.subtotal_cents - input.discount_cents >= 0
       ? `O sinal pago (${brl(depositCents)}) é maior que o total. Some os itens que faltam.`

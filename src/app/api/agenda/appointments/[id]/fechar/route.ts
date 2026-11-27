@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 import { AgendaError } from '@/lib/agenda/errors';
 import { agendaContext, agendaErrorResponse, agendaWriter, parseBody } from '@/lib/agenda/route';
-import { closeAppointment, ClosingError, closingSchema, openClosing, paidDepositCents } from '@/lib/booking-deposits/closing';
+import { closeAppointment, ClosingError, closingSchema, discountLimitFor, openClosing, paidDepositCents } from '@/lib/booking-deposits/closing';
 import { hasMinRole } from '@/lib/auth/roles';
 
 export const dynamic = 'force-dynamic';
@@ -52,7 +52,9 @@ export async function GET(_request: Request, { params }: Ctx) {
       // Picked field by field: the Pix text and the Asaas ids are never part of this answer.
       deposit: deposit ? { cents: deposit.cents, status: deposit.status, expires_at: deposit.expires_at } : null,
       closing,
-      can_close: ['scheduled', 'confirmed'].includes(event.status) && !closing,
+      // The same rule as the database function: open, or already marked completed by hand, and no open closing.
+      can_close: ['scheduled', 'confirmed', 'completed'].includes(event.status) && !closing,
+      discount_limit_pct: discountLimitFor(ctx.role),
       can_reopen: !!closing && hasMinRole(ctx.role, 'admin'),
     });
   } catch (err) {
@@ -66,7 +68,7 @@ export async function POST(request: Request, { params }: Ctx) {
     const id = (await params).id;
     if (!z.string().uuid().safeParse(id).success) throw new AgendaError('not_found');
     const body = await parseBody(request, closingSchema);
-    const closing = await closeAppointment(agendaWriter(), { accountId: ctx.accountId, eventId: id, actorId: ctx.userId, body });
+    const closing = await closeAppointment(agendaWriter(), { accountId: ctx.accountId, eventId: id, actorId: ctx.userId, body, maxDiscountPct: discountLimitFor(ctx.role) });
     const deposit = await paidDepositCents(agendaWriter(), ctx.accountId, id);
     return NextResponse.json({ closing, deposit_cents: deposit });
   } catch (err) {
