@@ -102,7 +102,7 @@ describe('createTenantAsaas', () => {
 
   it('keeps Asaas descriptions in the error but never the key, the body or the full path id', async () => {
     const { api } = client([{ status: 400, body: { errors: [{ code: 'invalid_object', description: 'O CPF informado é inválido' }] } }])
-    const err = await api.createCustomer({ name: 'Ana', cpfCnpj: '1', externalReference: 'c1' }).catch((e) => e as TenantAsaasError)
+    const err = (await api.createCustomer({ name: 'Ana', cpfCnpj: '1', externalReference: 'c1' }).catch((e: unknown) => e)) as TenantAsaasError
     expect(err).toBeInstanceOf(TenantAsaasError)
     expect(err.status).toBe(400)
     expect(err.descriptions).toEqual(['O CPF informado é inválido'])

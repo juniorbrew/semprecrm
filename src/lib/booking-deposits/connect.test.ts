@@ -24,13 +24,13 @@ function world(opts: { settings?: Record<string, unknown> | null; deposits?: Rec
           calls.push(`checkKey:${env}`)
           if (state.failKey) throw state.failKey
         },
-        createWebhook: async (input) => {
+        createWebhook: async (input: { url: string; authToken: string; email: string }) => {
           calls.push('createWebhook')
           if (state.failWebhook) throw new TenantAsaasError('no', 400)
           hooks.push({ url: input.url, authToken: input.authToken, email: input.email })
           return { id: 'wh_new' }
         },
-        deleteWebhook: async (id) => {
+        deleteWebhook: async (id: string) => {
           calls.push(`deleteWebhook:${id}:${key === KEY ? 'new' : 'old'}`)
         },
       } as unknown as TenantAsaas

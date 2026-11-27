@@ -469,12 +469,15 @@ export interface SweepResult {
   deposit_errors: number
 }
 
-export async function sweepDeposits(db: SupabaseClient, deps: DepositDeps, limit = 50): Promise<SweepResult> {
+/** The tick has 55 s; each Asaas call can take 15, so the sweep stops starting new work after `budgetMs`. */
+export async function sweepDeposits(db: SupabaseClient, deps: DepositDeps, limit = 50, budgetMs = 35_000): Promise<SweepResult> {
+  const started = Date.now()
   const out: SweepResult = { expired: 0, deposits_paid: 0, refunded: 0, kept: 0, deposit_errors: 0 }
   const list = await db.rpc('booking_deposits_to_settle', { p_limit: limit })
   if (list.error) fail('sweep list', list.error)
   const rows = (list.data ?? []) as { id: string; account_id: string; reason: string }[]
   for (const item of rows) {
+    if (Date.now() - started > budgetMs) break
     try {
       const res = await db.from('booking_deposits').select(DEPOSIT_COLUMNS).eq('id', item.id).eq('account_id', item.account_id).maybeSingle()
       if (res.error) fail('deposit read', res.error)
