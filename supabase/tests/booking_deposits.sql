@@ -69,7 +69,8 @@ SELECT l.label, (agenda_book_appointment(t.acc_a, t.svc_a, t.res_a, t.contact_a,
   FROM t, (VALUES ('close',   '2030-01-07 12:00+00'), ('pending', '2030-01-07 14:00+00'), ('paid', '2030-01-07 16:00+00'),
                   ('refund',  '2030-01-07 18:00+00'), ('keep',    '2030-01-07 20:00+00'), ('expired', '2030-01-08 12:00+00'),
                   ('orphan',  '2030-01-08 14:00+00'), ('refcheck','2030-01-08 16:00+00'), ('full',    '2030-01-08 18:00+00'),
-                  ('late',    '2030-01-09 12:00+00')) AS l(label, ts)
+                  ('late',    '2030-01-09 12:00+00'), ('cap',     '2030-01-09 14:00+00'), ('cap2',    '2030-01-09 16:00+00'),
+                  ('nodep',   '2030-01-10 12:00+00'), ('rf',      '2030-01-10 14:00+00'), ('dk',      '2030-01-10 16:00+00')) AS l(label, ts)
 UNION ALL
 SELECT 'b', (agenda_book_appointment(t.acc_b, t.svc_b, t.res_b, t.contact_b, '2030-01-07 12:00+00')).id FROM t;
 GRANT SELECT ON ev TO anon, authenticated, service_role;
@@ -88,10 +89,14 @@ SELECT pg_temp.fails(format($q$UPDATE booking_payment_settings SET deposit_perce
 SELECT pg_temp.fails(format($q$UPDATE booking_payment_settings SET deposit_fixed_cents = 99 WHERE account_id = %L$q$, (SELECT acc_a FROM t)), '23514', 'fixed under R$ 1');
 SELECT pg_temp.fails(format($q$UPDATE booking_payment_settings SET asaas_env = 'prod', asaas_key_enc = 'x', webhook_token_hash = repeat('a', 64) WHERE account_id = %L$q$, (SELECT acc_a FROM t)), '23514', 'unknown environment');
 SELECT pg_temp.fails(format($q$UPDATE booking_payment_settings SET asaas_env = 'sandbox', asaas_key_enc = 'x', webhook_token_hash = 'not-a-hash' WHERE account_id = %L$q$, (SELECT acc_a FROM t)), '23514', 'token hash must be sha-256 hex');
-SELECT pg_temp.ok(format($q$UPDATE booking_payment_settings SET asaas_env = 'sandbox', asaas_key_enc = 'enc-a', webhook_token_hash = repeat('a', 64), asaas_webhook_id = 'wh_a',
+SELECT pg_temp.ok(format($q$UPDATE booking_payment_settings SET asaas_env = 'sandbox', asaas_key_enc = 'enc-a', webhook_token_hash = repeat('a', 64), webhook_path_id = repeat('a', 32), asaas_webhook_id = 'wh_a',
   deposit_mode = 'percent', deposit_percent = 30, hold_minutes = 45 WHERE account_id = %L$q$, (SELECT acc_a FROM t)), 'a connected account with a percent deposit');
-SELECT pg_temp.ok(format($q$INSERT INTO booking_payment_settings(account_id, asaas_env, asaas_key_enc, webhook_token_hash) VALUES (%L, 'production', 'enc-b', repeat('b', 64))$q$, (SELECT acc_b FROM t)), 'B connected');
+SELECT pg_temp.ok(format($q$INSERT INTO booking_payment_settings(account_id, asaas_env, asaas_key_enc, webhook_token_hash, webhook_path_id) VALUES (%L, 'production', 'enc-b', repeat('b', 64), repeat('b', 32))$q$, (SELECT acc_b FROM t)), 'B connected');
 SELECT pg_temp.fails(format($q$UPDATE booking_payment_settings SET webhook_token_hash = repeat('a', 64) WHERE account_id = %L$q$, (SELECT acc_b FROM t)), '23505', 'one token belongs to one account');
+SELECT pg_temp.fails(format($q$UPDATE booking_payment_settings SET webhook_path_id = repeat('a', 32) WHERE account_id = %L$q$, (SELECT acc_b FROM t)), '23505', 'one path id belongs to one account');
+SELECT pg_temp.fails(format($q$UPDATE booking_payment_settings SET webhook_path_id = 'short' WHERE account_id = %L$q$, (SELECT acc_b FROM t)), '23514', 'path id is 32 hex chars');
+SELECT pg_temp.fails(format($q$UPDATE booking_payment_settings SET webhook_path_id = NULL WHERE account_id = %L$q$, (SELECT acc_b FROM t)), '23514', 'key, token and path id come together');
+SELECT pg_temp.assert_true((SELECT deposit_on_since IS NOT NULL FROM booking_payment_settings WHERE account_id = (SELECT acc_a FROM t)), 'turning the deposit on records since when');
 
 -- ================= booking_payment_settings: who reads what =================
 SET LOCAL ROLE authenticated;
@@ -100,6 +105,7 @@ SELECT pg_temp.assert_eq((SELECT count(*) FROM booking_payment_settings), 1, 'an
 SELECT pg_temp.assert_true((SELECT deposit_mode = 'percent' AND deposit_percent = 30 AND asaas_env = 'sandbox' FROM booking_payment_settings), 'the public columns are readable');
 SELECT pg_temp.fails($q$SELECT asaas_key_enc FROM booking_payment_settings$q$, '42501', 'the encrypted key is not readable by a user');
 SELECT pg_temp.fails($q$SELECT webhook_token_hash FROM booking_payment_settings$q$, '42501', 'the token hash is not readable by a user');
+SELECT pg_temp.fails($q$SELECT webhook_path_id FROM booking_payment_settings$q$, '42501', 'the path id is not readable by a user');
 SELECT pg_temp.fails($q$SELECT asaas_webhook_id FROM booking_payment_settings$q$, '42501', 'the webhook id is not readable by a user');
 SELECT pg_temp.fails($q$SELECT * FROM booking_payment_settings$q$, '42501', 'select * is refused (it would include the key)');
 SELECT pg_temp.fails($q$UPDATE booking_payment_settings SET deposit_mode = 'none'$q$, '42501', 'no user write (settings go through the server)');
@@ -128,6 +134,8 @@ SELECT pg_temp.fails(format($q$INSERT INTO booking_deposits(account_id, event_id
   (SELECT acc_a FROM t), pg_temp.ev('close')), '23514', 'paid needs paid_at');
 SELECT pg_temp.fails(format($q$UPDATE booking_deposits SET status = 'refunded' WHERE event_id = %L$q$, pg_temp.ev('pending')), '23514', 'refunded needs refunded_at (and paid_at)');
 SELECT pg_temp.fails(format($q$UPDATE booking_deposits SET status = 'weird' WHERE event_id = %L$q$, pg_temp.ev('pending')), '23514', 'unknown status');
+SELECT pg_temp.fails(format($q$UPDATE booking_deposits SET cancel_decision = 'maybe' WHERE event_id = %L$q$, pg_temp.ev('pending')), '23514', 'cancel_decision is refund or keep');
+SELECT pg_temp.fails(format($q$UPDATE booking_deposits SET status = 'refund_failed' WHERE event_id = %L$q$, pg_temp.ev('pending')), '23514', 'refund_failed needs paid_at');
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '11700000-0000-4000-8000-0000000000a4', true);
@@ -226,6 +234,44 @@ SELECT pg_temp.ok(format($q$SELECT booking_close_appointment(%L, %L, '11700000-0
 RESET ROLE;
 SELECT pg_temp.assert_true((SELECT total_cents = 0 AND deposit_cents = 5000 AND payments = '[]'::jsonb FROM booking_closings WHERE event_id = pg_temp.ev('full')), 'total 0 stored');
 
+-- ================= discount cap: an agent gives at most 20% of the items =================
+SET LOCAL ROLE service_role;
+SELECT pg_temp.fails(format($q$SELECT booking_close_appointment(%L, %L, '11700000-0000-4000-8000-0000000000a3', '[{"label":"Corte","cents":5000}]', 1001, '[{"method":"cash","cents":3999}]')$q$,
+  (SELECT acc_a FROM t), pg_temp.ev('cap2')), 'AG018', 'an agent cannot discount more than 20%');
+SELECT pg_temp.ok(format($q$SELECT booking_close_appointment(%L, %L, '11700000-0000-4000-8000-0000000000a3', '[{"label":"Corte","cents":5000}]', 1000, '[{"method":"cash","cents":4000}]')$q$,
+  (SELECT acc_a FROM t), pg_temp.ev('cap2')), 'an agent can discount exactly 20%');
+SELECT pg_temp.ok(format($q$SELECT booking_close_appointment(%L, %L, '11700000-0000-4000-8000-0000000000a2', '[{"label":"Corte","cents":5000}]', 4000, '[{"method":"cash","cents":1000}]')$q$,
+  (SELECT acc_a FROM t), pg_temp.ev('cap')), 'an admin has no cap');
+RESET ROLE;
+
+-- ================= a closed appointment cannot be cancelled until the bill is reopened =================
+SELECT pg_temp.fails(format($q$SELECT agenda_set_appointment_status(%L, %L, 'cancelled')$q$, (SELECT acc_a FROM t), pg_temp.ev('cap')), 'AG016', 'completed -> cancelled is blocked while the closing is open');
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok(format($q$SELECT booking_reopen_closing(%L, %L, '11700000-0000-4000-8000-0000000000a2')$q$, (SELECT acc_a FROM t), pg_temp.ev('cap')), 'reopen');
+RESET ROLE;
+SELECT pg_temp.ok(format($q$SELECT agenda_set_appointment_status(%L, %L, 'cancelled')$q$, (SELECT acc_a FROM t), pg_temp.ev('cap')), 'after reopening a cancel follows the normal rules');
+
+-- ================= booking_payments_change / booking_deposit_insert =================
+SET LOCAL ROLE service_role;
+SELECT pg_temp.fails(format($q$SELECT booking_payments_change(%L, '{}'::jsonb, true)$q$, (SELECT acc_a FROM t)), 'AG017', 'A has a pending deposit: no change of the Asaas');
+SELECT pg_temp.assert_eq((SELECT version FROM booking_payment_settings WHERE account_id = (SELECT acc_b FROM t)), 0, 'B starts at version 0');
+SELECT pg_temp.ok(format($q$SELECT booking_payments_change(%L, jsonb_build_object('asaas_env','sandbox','asaas_key_enc','enc-b2','webhook_token_hash',repeat('c',64),'webhook_path_id',repeat('c',32),'asaas_webhook_id','wh_b2'), true)$q$, (SELECT acc_b FROM t)), 'B (nothing open) swaps its Asaas');
+SELECT pg_temp.assert_eq((SELECT version FROM booking_payment_settings WHERE account_id = (SELECT acc_b FROM t)), 1, 'the version went up');
+SELECT pg_temp.fails(format($q$SELECT booking_deposit_insert(jsonb_build_object('id',gen_random_uuid(),'account_id',%L,'event_id',%L,'contact_id',%L,'asaas_payment_id','pay_b','asaas_customer_id','cus_b','cents',500,'expires_at',now()+interval '30 minutes'), 0)$q$,
+  (SELECT acc_b FROM t), pg_temp.ev('b'), (SELECT contact_b FROM t)), 'AG017', 'a deposit charged on the old connection is refused');
+SELECT pg_temp.ok(format($q$SELECT booking_deposit_insert(jsonb_build_object('id',gen_random_uuid(),'account_id',%L,'event_id',%L,'contact_id',%L,'asaas_payment_id','pay_b','asaas_customer_id','cus_b','cents',500,'expires_at',now()+interval '30 minutes'), 1)$q$,
+  (SELECT acc_b FROM t), pg_temp.ev('b'), (SELECT contact_b FROM t)), 'the same version is accepted');
+SELECT pg_temp.fails(format($q$SELECT booking_deposit_insert(jsonb_build_object('id',gen_random_uuid(),'account_id',%L,'event_id',%L,'contact_id',%L,'asaas_payment_id','pay_b2','asaas_customer_id','cus_b','cents',500,'expires_at',now()+interval '30 minutes'), 1)$q$,
+  (SELECT acc_b FROM t), pg_temp.ev('b'), (SELECT contact_b FROM t)), '23505', 'a second deposit for the same appointment is a unique violation');
+SELECT pg_temp.fails(format($q$SELECT booking_payments_change(%L, jsonb_build_object('asaas_env',NULL,'deposit_mode','none'), true)$q$, (SELECT acc_b FROM t)), 'AG017', 'B now has a pending deposit: it cannot disconnect');
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '11700000-0000-4000-8000-0000000000a1', true);
+SELECT pg_temp.fails(format($q$SELECT booking_payments_change(%L, '{}'::jsonb, false)$q$, (SELECT acc_a FROM t)), '42501', 'users cannot call booking_payments_change');
+SELECT pg_temp.fails($q$SELECT booking_deposit_insert('{}'::jsonb, 0)$q$, '42501', 'users cannot call booking_deposit_insert');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+
 -- ================= reopening: admin+ only, recorded, closing kept in the history =================
 SET LOCAL ROLE service_role;
 SELECT pg_temp.ok(format($q$SELECT booking_close_appointment(%L, %L, '11700000-0000-4000-8000-0000000000a3', '[{"label":"Corte","cents":5000}]', 500, '[{"method":"pix","cents":4500}]')$q$,
@@ -266,7 +312,7 @@ SELECT pg_temp.fails(format($q$SELECT booking_close_appointment(%L, %L, '1170000
 RESET ROLE;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '11700000-0000-4000-8000-0000000000a3', true);
-SELECT pg_temp.assert_eq((SELECT count(*) FROM booking_closings), 4, 'an agent of A reads the closings of A');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM booking_closings), 6, 'an agent of A reads the closings of A');
 SELECT set_config('request.jwt.claim.sub', '11700000-0000-4000-8000-0000000000a4', true);
 SELECT pg_temp.assert_eq((SELECT count(*) FROM booking_closings), 0, 'a viewer reads no closings');
 SELECT set_config('request.jwt.claim.sub', '11700000-0000-4000-8000-0000000000b1', true);
@@ -283,18 +329,30 @@ INSERT INTO booking_deposits(account_id, event_id, contact_id, asaas_payment_id,
   UNION ALL SELECT acc_a, pg_temp.ev('keep'),    contact_a, 'pay_keep',    'cus_a', 100, 'paid', now(), now(), NULL FROM t
   UNION ALL SELECT acc_a, pg_temp.ev('refcheck'),contact_a, 'pay_refcheck','cus_a', 100, 'paid', now(), now(), now() - interval '5 minutes' FROM t
   UNION ALL SELECT acc_a, pg_temp.ev('late'),    contact_a, 'pay_late',    'cus_a', 100, 'paid', now(), now(), NULL FROM t;
+INSERT INTO booking_deposits(account_id, event_id, contact_id, asaas_payment_id, asaas_customer_id, cents, status, expires_at, paid_at, refund_requested_at, refund_first_requested_at)
+  SELECT acc_a, pg_temp.ev('rf'), contact_a, 'pay_rf', 'cus_a', 100, 'paid', now(), now(), now() - interval '2 hours', now() - interval '25 hours' FROM t;
+INSERT INTO booking_deposits(account_id, event_id, contact_id, asaas_payment_id, asaas_customer_id, cents, status, expires_at, paid_at, cancel_decision)
+  SELECT acc_a, pg_temp.ev('dk'), contact_a, 'pay_dk', 'cus_a', 100, 'paid', now(), now(), 'keep' FROM t;
+SELECT agenda_set_appointment_status((SELECT acc_a FROM t), pg_temp.ev('dk'), 'cancelled');
+-- a client booking that needed a deposit (turned on before it) and never got one
+UPDATE booking_payment_settings SET deposit_on_since = now() - interval '2 hours' WHERE account_id = (SELECT acc_a FROM t);
+UPDATE calendar_events SET booking_source = 'client', created_at = now() - interval '1 hour' WHERE id = pg_temp.ev('nodep');
 SELECT agenda_set_appointment_status((SELECT acc_a FROM t), pg_temp.ev('refund'), 'cancelled');
 SELECT agenda_set_appointment_status((SELECT acc_a FROM t), pg_temp.ev('keep'), 'no_show');
 SET LOCAL ROLE service_role;
 CREATE TEMP TABLE sweep AS SELECT * FROM booking_deposits_to_settle(50);
 RESET ROLE;
-SELECT pg_temp.assert_eq((SELECT count(*) FROM sweep), 6, 'six deposits need work (the pending one with time left, the closed and the refunded-and-done are not listed)');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM sweep), 9, 'nine rows need work (the pending one with time left, the closed and the refunded-and-done are not listed)');
 SELECT pg_temp.assert_true((SELECT reason = 'expired' FROM sweep WHERE event_id = pg_temp.ev('expired')), 'time ran out');
 SELECT pg_temp.assert_true((SELECT reason = 'orphan' FROM sweep WHERE event_id = pg_temp.ev('orphan')), 'pending deposit of a cancelled appointment');
 SELECT pg_temp.assert_true((SELECT reason = 'refund' FROM sweep WHERE event_id = pg_temp.ev('refund')), 'paid deposit of a cancelled appointment');
 SELECT pg_temp.assert_true((SELECT reason = 'keep' FROM sweep WHERE event_id = pg_temp.ev('keep')), 'paid deposit of a no-show: the company keeps it');
 SELECT pg_temp.assert_true((SELECT reason = 'refund_check' FROM sweep WHERE event_id = pg_temp.ev('refcheck')), 'refund asked more than a minute ago');
 SELECT pg_temp.assert_true((SELECT reason = 'confirm' FROM sweep WHERE event_id = pg_temp.ev('late')), 'paid deposit whose appointment was never confirmed');
+SELECT pg_temp.assert_true((SELECT reason = 'refund_failed' FROM sweep WHERE event_id = pg_temp.ev('rf')), 'first refund attempt over 24 h ago: final state');
+SELECT pg_temp.assert_true((SELECT reason = 'keep' FROM sweep WHERE event_id = pg_temp.ev('dk')), 'a client cancel outside the window (decision keep) is kept, never refunded');
+SELECT pg_temp.assert_true((SELECT reason = 'no_deposit' AND id = pg_temp.ev('nodep') FROM sweep WHERE event_id = pg_temp.ev('nodep')), 'a client booking that needed a deposit and has none');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM sweep WHERE event_id = pg_temp.ev('cap')), 0, 'a cancelled appointment without a deposit is not listed');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM sweep WHERE event_id IN (pg_temp.ev('pending'), pg_temp.ev('paid'))), 0, 'a pending deposit with time left and a paid one of a closed appointment are left alone');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM booking_deposits_to_settle(2)), 2, 'the limit is honoured');
 

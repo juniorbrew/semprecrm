@@ -17,7 +17,8 @@
 --
 -- Regra 076: REVOKE ALL e depois GRANT estreito; toda função com SET search_path.
 -- Códigos de erro novos: AG013 situação do agendamento, AG014 sinal pendente,
--- AG015 valores inválidos, AG016 já fechado / não fechado.
+-- AG015 valores inválidos, AG016 já fechado / não fechado / fechamento aberto,
+-- AG017 pagamentos mudaram ou há sinal em aberto, AG018 desconto acima do limite do atendente.
 -- Rollback: supabase/rollback/117_rollback.sql
 -- ============================================================
 BEGIN;
@@ -45,6 +46,12 @@ CREATE TABLE IF NOT EXISTS public.booking_payment_settings (
   -- SHA-256 (hex) do token do aviso de pagamento: o token em si só existe no Asaas da empresa.
   webhook_token_hash  TEXT,
   asaas_webhook_id    TEXT,
+  -- Identificador aleatório do endereço do aviso (vai em URL e em log); o segredo fica só no cabeçalho.
+  webhook_path_id     TEXT,
+  -- Sobe a cada conexão / desconexão: o sinal só é gravado se a versão não mudou (booking_deposit_insert).
+  version             INTEGER NOT NULL DEFAULT 0,
+  -- Quando o sinal foi ligado pela última vez: só agendamentos criados depois disso precisam de sinal.
+  deposit_on_since    TIMESTAMPTZ,
   deposit_mode        TEXT NOT NULL DEFAULT 'none',
   deposit_fixed_cents INTEGER,
   deposit_percent     INTEGER,
@@ -60,12 +67,33 @@ CREATE TABLE IF NOT EXISTS public.booking_payment_settings (
     (deposit_mode <> 'fixed' OR deposit_fixed_cents IS NOT NULL) AND (deposit_mode <> 'percent' OR deposit_percent IS NOT NULL)),
   CONSTRAINT booking_payment_settings_hash_check CHECK (webhook_token_hash IS NULL OR webhook_token_hash ~ '^[0-9a-f]{64}$'),
   -- Conectado = ambiente + chave + token juntos; sinal só com o Asaas conectado.
+  CONSTRAINT booking_payment_settings_path_check CHECK (webhook_path_id IS NULL OR webhook_path_id ~ '^[0-9a-f]{32}$'),
   CONSTRAINT booking_payment_settings_connected_check CHECK (
-    (asaas_key_enc IS NULL) = (asaas_env IS NULL) AND (asaas_key_enc IS NULL) = (webhook_token_hash IS NULL)),
+    (asaas_key_enc IS NULL) = (asaas_env IS NULL) AND (asaas_key_enc IS NULL) = (webhook_token_hash IS NULL)
+    AND (asaas_key_enc IS NULL) = (webhook_path_id IS NULL)),
   CONSTRAINT booking_payment_settings_deposit_needs_key_check CHECK (deposit_mode = 'none' OR asaas_key_enc IS NOT NULL)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_booking_payment_settings_token ON public.booking_payment_settings (webhook_token_hash)
   WHERE webhook_token_hash IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_booking_payment_settings_path ON public.booking_payment_settings (webhook_path_id)
+  WHERE webhook_path_id IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION public.booking_payment_settings_deposit_since() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF NEW.deposit_mode <> 'none' AND (TG_OP = 'INSERT' OR OLD.deposit_mode = 'none') THEN
+    NEW.deposit_on_since := now();
+  END IF;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.booking_payment_settings_deposit_since() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS booking_payment_settings_deposit_since ON public.booking_payment_settings;
+CREATE TRIGGER booking_payment_settings_deposit_since BEFORE INSERT OR UPDATE ON public.booking_payment_settings
+  FOR EACH ROW EXECUTE FUNCTION public.booking_payment_settings_deposit_since();
 
 DROP TRIGGER IF EXISTS set_updated_at ON public.booking_payment_settings;
 CREATE TRIGGER set_updated_at BEFORE UPDATE ON public.booking_payment_settings
@@ -101,12 +129,19 @@ CREATE TABLE IF NOT EXISTS public.booking_deposits (
   -- Pedido de estorno feito ao Asaas (o status só vira refunded quando o Asaas confirma).
   refund_requested_at  TIMESTAMPTZ,
   refunded_at          TIMESTAMPTZ,
+  -- Primeira tentativa de estorno (não some quando a tentativa é solta): 24 h depois sem sucesso = refund_failed.
+  refund_first_requested_at TIMESTAMPTZ,
+  -- Quem cancelou decidiu o destino do sinal ANTES de cancelar: 'keep' (cliente fora do prazo) nunca é estornado.
+  cancel_decision      TEXT,
+  -- Última leitura no Asaas pela tela do cliente (no máximo uma a cada 8 s).
+  last_checked_at      TIMESTAMPTZ,
   created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT booking_deposits_event_unique UNIQUE (event_id),
   CONSTRAINT booking_deposits_payment_unique UNIQUE (account_id, asaas_payment_id),
   CONSTRAINT booking_deposits_cents_check CHECK (cents BETWEEN 1 AND 10000000),
-  CONSTRAINT booking_deposits_status_check CHECK (status IN ('pending', 'paid', 'refunded', 'kept', 'expired')),
+  CONSTRAINT booking_deposits_status_check CHECK (status IN ('pending', 'paid', 'refunded', 'kept', 'expired', 'refund_failed')),
+  CONSTRAINT booking_deposits_decision_check CHECK (cancel_decision IS NULL OR cancel_decision IN ('refund', 'keep')),
   CONSTRAINT booking_deposits_paid_check CHECK (status IN ('pending', 'expired') OR paid_at IS NOT NULL),
   CONSTRAINT booking_deposits_refunded_check CHECK ((status = 'refunded') = (refunded_at IS NOT NULL)),
   CONSTRAINT booking_deposits_qr_check CHECK (
@@ -284,6 +319,10 @@ BEGIN
   v_dep := COALESCE(v_dep, 0);
 
   v_sum := public.booking_cents_sum(p_items);
+  -- Atendente dá no máximo 20% dos itens; admin e dono não têm teto.
+  IF v_role = 'agent' AND p_discount_cents::bigint * 5 > v_sum THEN
+    RAISE EXCEPTION 'booking_closing_discount_cap' USING ERRCODE = 'AG018';
+  END IF;
   v_total := v_sum - p_discount_cents - v_dep;
   IF v_total < 0 OR public.booking_cents_sum(p_payments) <> v_total THEN
     RAISE EXCEPTION 'booking_closing_invalid' USING ERRCODE = 'AG015';
@@ -363,39 +402,70 @@ REVOKE ALL ON FUNCTION public.booking_reopen_closing(uuid, uuid, uuid) FROM PUBL
 GRANT EXECUTE ON FUNCTION public.booking_reopen_closing(uuid, uuid, uuid) TO service_role;
 
 -- ---- booking_deposits_to_settle ----------------------------------------------------------
--- O que a varredura de cada minuto resolve (reason):
+-- O que a varredura de cada minuto resolve (reason; id = o sinal, ou o agendamento em no_deposit):
 --   expired        sinal pendente cujo prazo acabou
 --   orphan         sinal pendente de um agendamento que já não está aberto (cancelado...)
---   refund         sinal pago de agendamento cancelado, ainda sem estorno pedido
---   keep           sinal pago de agendamento em que o cliente faltou: a empresa fica
+--   refund         sinal pago de agendamento cancelado pela empresa / pelo cliente dentro do prazo
+--   keep           sinal pago que a empresa fica: cliente cancelou fora do prazo (cancel_decision) ou faltou
 --   confirm        sinal pago (nos últimos 7 dias) de agendamento que ficou 'scheduled': confirmar de novo
---   refund_check   estorno pedido há mais de 1 min (e menos de 7 dias) e ainda não confirmado
--- Ordem: o que foi mexido há mais tempo primeiro; a varredura "toca" (updated_at) a linha que falhou,
--- para uma chave revogada não segurar a fila na frente das outras.
--- Só olha agendamentos mexidos nos últimos 30 dias, para não varrer o histórico todo.
-CREATE OR REPLACE FUNCTION public.booking_deposits_to_settle(p_limit INTEGER DEFAULT 50)
+--   refund_check   estorno pedido há mais de 1 min e ainda não confirmado
+--   refund_failed  primeira tentativa de estorno há mais de 24 h: estado final, a empresa devolve à mão
+--   no_deposit     agendamento do cliente que PRECISAVA de sinal (ligado antes de criá-lo), sem sinal
+--                  gravado depois do prazo + 5 min: cancelar
+-- Nada de estorno / confirmação / cancelamento com fechamento aberto ou conta somente leitura.
+-- Ordem: o que foi mexido há mais tempo primeiro; a varredura "toca" (updated_at) a linha que falhou.
+DROP FUNCTION IF EXISTS public.booking_deposits_to_settle(integer);
+CREATE FUNCTION public.booking_deposits_to_settle(p_limit INTEGER DEFAULT 50)
 RETURNS TABLE (id UUID, account_id UUID, event_id UUID, reason TEXT)
 LANGUAGE sql STABLE
+SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
   SELECT s.id, s.account_id, s.event_id, s.reason
     FROM (
       SELECT d.id, d.account_id, d.event_id, d.updated_at,
         CASE
-          WHEN d.status = 'pending' AND d.expires_at <= now() THEN 'expired'
+          WHEN d.status = 'paid' AND d.refund_first_requested_at IS NOT NULL
+               AND d.refund_first_requested_at <= now() - interval '24 hours' THEN 'refund_failed'
+          WHEN d.status = 'pending' AND d.expires_at <= now() AND w.writable THEN 'expired'
           WHEN d.status = 'pending' AND e.status NOT IN ('scheduled', 'confirmed') THEN 'orphan'
-          WHEN d.status = 'paid' AND d.refund_requested_at IS NULL AND e.status = 'cancelled' THEN 'refund'
           WHEN d.status = 'paid' AND d.refund_requested_at IS NULL AND e.status = 'no_show' THEN 'keep'
-          WHEN d.status = 'paid' AND d.refund_requested_at IS NULL AND e.status = 'scheduled' AND d.paid_at > now() - interval '7 days' THEN 'confirm'
-          WHEN d.status = 'paid' AND d.refund_requested_at IS NOT NULL AND d.refund_requested_at <= now() - interval '1 minute'
-                                          AND d.refund_requested_at > now() - interval '7 days' THEN 'refund_check'
+          WHEN d.status = 'paid' AND d.refund_requested_at IS NULL AND e.status = 'cancelled' AND NOT oc.has_open
+               AND d.cancel_decision = 'keep' THEN 'keep'
+          WHEN d.status = 'paid' AND d.refund_requested_at IS NULL AND e.status = 'cancelled' AND NOT oc.has_open THEN 'refund'
+          WHEN d.status = 'paid' AND d.refund_requested_at IS NULL AND e.status = 'scheduled'
+               AND d.paid_at > now() - interval '7 days' AND w.writable THEN 'confirm'
+          WHEN d.status = 'paid' AND d.refund_requested_at IS NOT NULL AND NOT oc.has_open
+               AND d.refund_requested_at <= now() - interval '1 minute' THEN 'refund_check'
         END AS reason
         FROM public.booking_deposits d
         JOIN public.calendar_events e ON e.id = d.event_id
+        CROSS JOIN LATERAL (SELECT private.account_is_writable(d.account_id) AS writable) w
+        CROSS JOIN LATERAL (
+          SELECT EXISTS (SELECT 1 FROM public.booking_closings c WHERE c.event_id = d.event_id AND c.reopened_at IS NULL) AS has_open
+        ) oc
        WHERE d.status = 'pending'
-          OR (d.status = 'paid' AND d.refund_requested_at IS NOT NULL)
-          OR (d.status = 'paid' AND e.status IN ('cancelled', 'no_show') AND e.updated_at > now() - interval '30 days')
-          OR (d.status = 'paid' AND e.status = 'scheduled' AND d.paid_at > now() - interval '7 days')
+          OR (d.status = 'paid' AND (
+                d.refund_requested_at IS NOT NULL
+                OR d.refund_first_requested_at IS NOT NULL
+                OR (e.status IN ('cancelled', 'no_show') AND e.updated_at > now() - interval '30 days')
+                OR (e.status = 'scheduled' AND d.paid_at > now() - interval '7 days')))
+      UNION ALL
+      SELECT e.id, e.account_id, e.id, e.updated_at, 'no_deposit'
+        FROM public.calendar_events e
+        JOIN public.booking_payment_settings st
+          ON st.account_id = e.account_id AND st.asaas_key_enc IS NOT NULL AND st.deposit_mode <> 'none'
+         AND e.created_at >= st.deposit_on_since
+        JOIN public.agenda_services sv ON sv.id = e.service_id
+       WHERE e.booking_source = 'client'
+         AND e.status = 'scheduled'
+         AND e.created_at > now() - interval '1 day'
+         AND e.created_at <= now() - (st.hold_minutes + 5) * interval '1 minute'
+         AND NOT EXISTS (SELECT 1 FROM public.booking_deposits d2 WHERE d2.event_id = e.id)
+         AND (   (st.deposit_mode = 'fixed' AND (sv.price_cents IS NULL OR sv.price_cents <= 0 OR sv.price_cents >= 100))
+              OR (st.deposit_mode = 'percent' AND sv.price_cents > 0
+                  AND round(sv.price_cents::numeric * st.deposit_percent / 100) >= 100))
+         AND private.account_is_writable(e.account_id)
     ) s
    WHERE s.reason IS NOT NULL
    ORDER BY s.updated_at
@@ -404,5 +474,112 @@ $$;
 ALTER FUNCTION public.booking_deposits_to_settle(integer) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.booking_deposits_to_settle(integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.booking_deposits_to_settle(integer) TO service_role;
+
+-- Índices parciais da consulta acima (só o que ainda pode precisar de trabalho).
+CREATE INDEX IF NOT EXISTS idx_booking_deposits_paid_open ON public.booking_deposits (paid_at) WHERE status = 'paid';
+CREATE INDEX IF NOT EXISTS idx_calendar_events_client_scheduled ON public.calendar_events (created_at)
+  WHERE booking_source = 'client' AND status = 'scheduled';
+
+-- ---- booking_payments_change ---------------------------------------------------------------
+-- Conecta / troca / desconecta o Asaas da empresa SEM corrida com um sinal sendo cobrado: tranca a linha
+-- das configurações e, se pedido, recusa (AG017) enquanto houver sinal pendente ou pago de atendimento
+-- ainda não encerrado (nem concluído, nem falta). booking_deposit_insert pega a mesma linha (FOR SHARE).
+CREATE OR REPLACE FUNCTION public.booking_payments_change(
+  p_account_id UUID,
+  p_patch JSONB,
+  p_check_open BOOLEAN
+) RETURNS public.booking_payment_settings
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_row public.booking_payment_settings;
+BEGIN
+  PERFORM 1 FROM public.booking_payment_settings WHERE account_id = p_account_id FOR UPDATE;
+  IF p_check_open AND EXISTS (
+       SELECT 1 FROM public.booking_deposits d JOIN public.calendar_events e ON e.id = d.event_id
+        WHERE d.account_id = p_account_id
+          AND (d.status = 'pending' OR (d.status = 'paid' AND e.status NOT IN ('completed', 'no_show')))
+     ) THEN
+    RAISE EXCEPTION 'booking_payments_busy' USING ERRCODE = 'AG017';
+  END IF;
+  INSERT INTO public.booking_payment_settings AS s
+    (account_id, asaas_env, asaas_key_enc, webhook_token_hash, webhook_path_id, asaas_webhook_id, deposit_mode, version)
+  VALUES
+    (p_account_id, p_patch->>'asaas_env', p_patch->>'asaas_key_enc', p_patch->>'webhook_token_hash',
+     p_patch->>'webhook_path_id', p_patch->>'asaas_webhook_id', COALESCE(p_patch->>'deposit_mode', 'none'), 1)
+  ON CONFLICT (account_id) DO UPDATE SET
+    asaas_env = EXCLUDED.asaas_env,
+    asaas_key_enc = EXCLUDED.asaas_key_enc,
+    webhook_token_hash = EXCLUDED.webhook_token_hash,
+    webhook_path_id = EXCLUDED.webhook_path_id,
+    asaas_webhook_id = EXCLUDED.asaas_webhook_id,
+    deposit_mode = CASE WHEN p_patch ? 'deposit_mode' THEN EXCLUDED.deposit_mode ELSE s.deposit_mode END,
+    version = s.version + 1
+  RETURNING * INTO v_row;
+  RETURN v_row;
+END;
+$$;
+ALTER FUNCTION public.booking_payments_change(uuid, jsonb, boolean) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.booking_payments_change(uuid, jsonb, boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.booking_payments_change(uuid, jsonb, boolean) TO service_role;
+
+-- ---- booking_deposit_insert ------------------------------------------------------------------
+-- Grava o sinal só se a conexão do Asaas é a mesma (versão) em que a cobrança foi criada.
+CREATE OR REPLACE FUNCTION public.booking_deposit_insert(
+  p_row JSONB,
+  p_expected_version INTEGER
+) RETURNS public.booking_deposits
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_key TEXT;
+  v_version INTEGER;
+  v_row public.booking_deposits;
+BEGIN
+  SELECT asaas_key_enc, version INTO v_key, v_version
+    FROM public.booking_payment_settings WHERE account_id = (p_row->>'account_id')::uuid FOR SHARE;
+  IF NOT FOUND OR v_key IS NULL OR v_version <> p_expected_version THEN
+    RAISE EXCEPTION 'booking_payments_changed' USING ERRCODE = 'AG017';
+  END IF;
+  INSERT INTO public.booking_deposits
+    (id, account_id, event_id, contact_id, asaas_payment_id, asaas_customer_id, cents, status, pix_payload, pix_qr, expires_at)
+  VALUES
+    ((p_row->>'id')::uuid, (p_row->>'account_id')::uuid, (p_row->>'event_id')::uuid, (p_row->>'contact_id')::uuid,
+     p_row->>'asaas_payment_id', p_row->>'asaas_customer_id', (p_row->>'cents')::integer, 'pending',
+     p_row->>'pix_payload', p_row->>'pix_qr', (p_row->>'expires_at')::timestamptz)
+  RETURNING * INTO v_row;
+  RETURN v_row;
+END;
+$$;
+ALTER FUNCTION public.booking_deposit_insert(jsonb, integer) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.booking_deposit_insert(jsonb, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.booking_deposit_insert(jsonb, integer) TO service_role;
+
+-- ---- nada de mudar a situação de um atendimento com a conta fechada ------------------------------------
+-- completed -> qualquer outra enquanto há fechamento aberto: AG016. Reabrir (booking_reopen_closing)
+-- marca reopened_at ANTES de mexer no status, por isso passa.
+CREATE OR REPLACE FUNCTION public.booking_closing_status_guard() RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF OLD.status = 'completed' AND NEW.status IS DISTINCT FROM 'completed'
+     AND EXISTS (SELECT 1 FROM public.booking_closings c WHERE c.event_id = NEW.id AND c.reopened_at IS NULL) THEN
+    RAISE EXCEPTION 'booking_closing_open' USING ERRCODE = 'AG016';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+ALTER FUNCTION public.booking_closing_status_guard() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.booking_closing_status_guard() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS booking_closing_status_guard ON public.calendar_events;
+CREATE TRIGGER booking_closing_status_guard BEFORE UPDATE OF status ON public.calendar_events
+  FOR EACH ROW WHEN (OLD.status IS DISTINCT FROM NEW.status)
+  EXECUTE FUNCTION public.booking_closing_status_guard();
 
 COMMIT;
