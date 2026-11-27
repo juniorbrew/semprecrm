@@ -176,9 +176,10 @@ export function BookingPaymentsSettings() {
                 </label>
               ))}
             </fieldset>
-            <label className="flex flex-col gap-1.5 text-sm">
-              {t('Asaas API key')}
+            <div className="flex flex-col gap-1.5 text-sm">
+              <label htmlFor="asaas-key">{t('Asaas API key')}</label>
               <Input
+                id="asaas-key"
                 type="password"
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
@@ -191,7 +192,7 @@ export function BookingPaymentsSettings() {
               <span id="asaas-key-hint" className="text-xs text-muted-foreground">
                 {t('Asaas → Settings → Integrations → API key. It is saved encrypted and never shown again. Your Asaas account needs a registered Pix key.')}
               </span>
-            </label>
+            </div>
             <Button type="submit" disabled={disabled || !key.trim()}>
               {connecting && <Loader2 className="size-4 animate-spin" aria-hidden />} {t('Connect')}
             </Button>
@@ -228,17 +229,17 @@ export function BookingPaymentsSettings() {
             </label>
           )}
           {mode === 'percent' && (
-            <label className="flex flex-col gap-1.5 text-sm">
-              {t('Percentage of the price (%)')}
-              <Input value={percent} onChange={(e) => setPercent(e.target.value)} inputMode="numeric" placeholder="30" disabled={disabled} />
+            <div className="flex flex-col gap-1.5 text-sm">
+              <label htmlFor="deposit-percent">{t('Percentage of the price (%)')}</label>
+              <Input id="deposit-percent" value={percent} onChange={(e) => setPercent(e.target.value)} inputMode="numeric" placeholder="30" disabled={disabled} />
               <span className="text-xs text-muted-foreground">{t('A service without a price has no deposit.')}</span>
-            </label>
+            </div>
           )}
-          <label className="flex flex-col gap-1.5 text-sm">
-            {t('Time to pay (minutes)')}
-            <Input value={hold} onChange={(e) => setHold(e.target.value)} inputMode="numeric" disabled={disabled} />
+          <div className="flex flex-col gap-1.5 text-sm">
+            <label htmlFor="deposit-hold">{t('Time to pay (minutes)')}</label>
+            <Input id="deposit-hold" value={hold} onChange={(e) => setHold(e.target.value)} inputMode="numeric" disabled={disabled} />
             <span className="text-xs text-muted-foreground">{t('The time stays held this long. Between 10 and 120.')}</span>
-          </label>
+          </div>
         </div>
         <p className="text-xs text-muted-foreground">
           {t('Customer cancels within the change limit: the deposit goes back by Pix. After it, you keep it. If you cancel, it always goes back.')}

@@ -65,9 +65,10 @@ export function CpfStep({
           {holdMinutes ? ` O horário fica reservado por ${holdMinutes} minutos enquanto você paga.` : ''}
         </p>
       </div>
-      <label className="flex flex-col gap-1.5 text-sm">
-        Seu CPF
+      <div className="flex flex-col gap-1.5 text-sm">
+        <label htmlFor="deposit-cpf">Seu CPF</label>
         <Input
+          id="deposit-cpf"
           value={cpf}
           onChange={(e) => setCpf(maskCpf(e.target.value))}
           inputMode="numeric"
@@ -80,7 +81,7 @@ export function CpfStep({
         <span id="cpf-hint" className="text-muted-foreground text-xs">
           O Pix exige o CPF. Ele vai direto para o Asaas da empresa e não fica guardado aqui.
         </span>
-      </label>
+      </div>
       {error && (
         <p role="alert" className="text-destructive text-sm">
           {error}

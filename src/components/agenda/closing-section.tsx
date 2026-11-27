@@ -95,13 +95,16 @@ export function ClosingSection({
   }, []);
 
   const deposit = info?.deposit?.status === "paid" ? info.deposit.cents : 0;
+  // Memoised apart: the "payment follows the total" effect below must not re-run when only the payments change.
+  const itemsBody = useMemo(() => items.map((i) => ({ label: i.label.trim(), cents: toCents(i.price) })), [items]);
+  const discountCents = toCents(discount);
   const body = useMemo(
     () => ({
-      items: items.map((i) => ({ label: i.label.trim(), cents: toCents(i.price) })),
-      discount_cents: toCents(discount),
+      items: itemsBody,
+      discount_cents: discountCents,
       payments: pays.map((p) => ({ method: p.method, cents: toCents(p.amount) })).filter((p) => p.cents > 0),
     }),
-    [items, discount, pays],
+    [itemsBody, discountCents, pays],
   );
   const totals = closingTotals(body, deposit);
   const lastMethod = pays[0]?.method ?? "pix";
@@ -109,10 +112,10 @@ export function ClosingSection({
   // Until the person edits the payment lines, one line follows the total.
   useEffect(() => {
     if (!open || touchedPays.current) return;
-    const total = closingTotals({ ...body, payments: [] }, deposit).total_cents;
+    const total = closingTotals({ items: itemsBody, discount_cents: discountCents, payments: [] }, deposit).total_cents;
     setPays(total > 0 ? [{ method: lastMethod, amount: toInput(total) }] : []);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the numbers only; lastMethod is read from the current line
-  }, [open, body.items, body.discount_cents, deposit]);
+  }, [open, itemsBody, discountCents, deposit]);
 
   if (!info) return null;
 
