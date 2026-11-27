@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic'
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ slug: string; id: string }> }) {
   const { slug, id } = await params
-  const over = limited(request, slug, 'sinal', { limit: 90, windowMs: 60_000 })
+  const over = limited(request, slug, 'sinal', { limit: 30, windowMs: 60_000 })
   if (over) return over
   if (!UUID_RE.test(id)) return json({ error: 'Agendamento não encontrado.' }, 404)
   try {

@@ -58,7 +58,9 @@ export async function bookWithDeposit(
 
   const contactId = res.appointment.contact_id
   if (!contactId) {
-    await deps.setStatus(db, page.account_id, res.appointment.id, 'cancelled').catch(() => undefined)
+    await deps.setStatus(db, page.account_id, res.appointment.id, 'cancelled').catch((e: unknown) =>
+      console.error('[booking-deposits] CANCEL-AFTER-FAILED-CHARGE failed, the sweep will retry:', e instanceof Error ? e.name : 'error'),
+    )
     return { ok: false, kind: 'deposit', message: 'Não foi possível gerar o Pix agora. Tente novamente em instantes.' }
   }
   const charge = await chargeDeposit(db, deps, {

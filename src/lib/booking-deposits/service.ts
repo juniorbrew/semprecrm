@@ -20,6 +20,7 @@ import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { getAppointment, setAppointmentStatus } from '@/lib/agenda/service'
+import { AUDIT_ACTIONS, logAudit } from '@/lib/audit'
 import { todayIn } from '@/lib/agenda/ui'
 import { decrypt } from '@/lib/whatsapp/encryption'
 
@@ -33,10 +34,9 @@ import {
 import {
   decidePayment,
   depositCents,
-  hashToken,
   outcomeOnCancel,
+  PATH_ID_RE,
   tokenMatchesHash,
-  TOKEN_RE,
   type CancelActor,
   type DepositMode,
   type DepositStatus,
@@ -52,6 +52,8 @@ export interface PaymentSettings {
   asaas_env: string | null
   asaas_key_enc: string | null
   webhook_token_hash: string | null
+  webhook_path_id: string | null
+  version: number
   asaas_webhook_id: string | null
   deposit_mode: DepositMode
   deposit_fixed_cents: number | null
@@ -73,7 +75,10 @@ export interface DepositRow {
   expires_at: string
   paid_at: string | null
   refund_requested_at: string | null
+  refund_first_requested_at: string | null
   refunded_at: string | null
+  cancel_decision: 'refund' | 'keep' | null
+  last_checked_at: string | null
 }
 
 /** The few things this module needs from the outside; tests pass fakes. */
@@ -99,9 +104,9 @@ export function defaultDeps(): DepositDeps {
 }
 
 const SETTINGS_COLUMNS =
-  'account_id, asaas_env, asaas_key_enc, webhook_token_hash, asaas_webhook_id, deposit_mode, deposit_fixed_cents, deposit_percent, hold_minutes'
+  'account_id, asaas_env, asaas_key_enc, webhook_token_hash, webhook_path_id, version, asaas_webhook_id, deposit_mode, deposit_fixed_cents, deposit_percent, hold_minutes'
 const DEPOSIT_COLUMNS =
-  'id, account_id, event_id, contact_id, asaas_payment_id, asaas_customer_id, cents, status, pix_payload, pix_qr, expires_at, paid_at, refund_requested_at, refunded_at'
+  'id, account_id, event_id, contact_id, asaas_payment_id, asaas_customer_id, cents, status, pix_payload, pix_qr, expires_at, paid_at, refund_requested_at, refund_first_requested_at, refunded_at, cancel_decision, last_checked_at'
 
 const fail = (what: string, err: { code?: string } | null): never => {
   throw new Error(`${what} failed: ${err?.code ?? 'unknown'}`)
@@ -198,16 +203,66 @@ async function settingsFor(db: SupabaseClient, accountId: string): Promise<Payme
   return s
 }
 
-/** The payment was made: pending (or expired by a late payment) -> paid, then the appointment. */
+async function getDepositById(db: SupabaseClient, id: string): Promise<DepositRow | null> {
+  const res = await db.from('booking_deposits').select(DEPOSIT_COLUMNS).eq('id', id).maybeSingle()
+  if (res.error) fail('deposit read', res.error)
+  return (res.data as DepositRow | null) ?? null
+}
+
+/** A closed bill (completed + open closing) is settled at the counter: no refund moves behind it. Reopen first. */
+export async function hasOpenClosing(db: SupabaseClient, accountId: string, eventId: string): Promise<boolean> {
+  const res = await db.from('booking_closings').select('id').eq('account_id', accountId).eq('event_id', eventId).is('reopened_at', null).limit(1)
+  if (res.error) fail('closing read', res.error)
+  return (res.data ?? []).length > 0
+}
+
+/** Who cancelled decides the money BEFORE the appointment is cancelled, so no retry or sweep can undo it. */
+export async function setDecision(db: SupabaseClient, depId: string, decision: 'refund' | 'keep' | null): Promise<void> {
+  const res = await db.from('booking_deposits').update({ cancel_decision: decision }).eq('id', depId)
+  if (res.error) fail('deposit update', res.error)
+}
+
+/** 42501 read_only_account (trial ended / payment overdue): the agenda cannot be changed until the account is paid. */
+export function isReadOnlyError(err: unknown): boolean {
+  const e = err as { code?: unknown; message?: unknown } | null
+  return e?.code === 'read_only' || (typeof e?.message === 'string' && /read_only/.test(e.message))
+}
+
+export const CHECK_GAP_MS = 8_000
+
+/**
+ * At most one read of Asaas per deposit every 8 s from the customer's screen. The claim is a compare-and-swap on
+ * last_checked_at, so parallel polls cannot both read. (The webhook and the sweep do not use it.)
+ */
+export async function claimCheck(db: SupabaseClient, dep: DepositRow, now: Date): Promise<boolean> {
+  if (dep.last_checked_at && now.getTime() - Date.parse(dep.last_checked_at) < CHECK_GAP_MS) return false
+  const q = db.from('booking_deposits').update({ last_checked_at: now.toISOString() }).eq('id', dep.id).eq('status', 'pending')
+  const res = await (dep.last_checked_at ? q.eq('last_checked_at', dep.last_checked_at) : q.is('last_checked_at', null)).select('id').maybeSingle()
+  if (res.error) fail('deposit update', res.error)
+  return !!res.data
+}
+
+/**
+ * The payment was made: pending (or expired by a late payment) -> paid, then the appointment: confirmed while it
+ * is open; if it was cancelled meanwhile the deposit follows the decision recorded by whoever cancelled
+ * (client outside the window = the company keeps it, anything else = it goes back).
+ * A read-only account cannot confirm: the deposit stays paid and the sweep confirms it once the account is writable.
+ */
 export async function markPaid(db: SupabaseClient, deps: DepositDeps, dep: DepositRow): Promise<boolean> {
   const won = await changeStatus(db, dep.id, ['pending', 'expired'], { status: 'paid', paid_at: deps.now().toISOString() })
   if (!won) return false
-  const ev = await deps.event(db, dep.account_id, dep.event_id)
-  if (ev?.status === 'scheduled') {
-    await deps.setStatus(db, dep.account_id, dep.event_id, 'confirmed')
-  } else if (ev?.status === 'cancelled' || ev?.status === 'no_show' || !ev) {
-    // Paid after the appointment was gone (a late payment of an expired hold): give it back.
-    await refundDeposit(db, deps, { ...dep, status: 'paid', paid_at: deps.now().toISOString() })
+  const fresh = (await getDepositById(db, dep.id)) ?? { ...dep, status: 'paid' as const }
+  try {
+    const ev = await deps.event(db, dep.account_id, dep.event_id)
+    if (ev?.status === 'scheduled') {
+      await deps.setStatus(db, dep.account_id, dep.event_id, 'confirmed')
+    } else if (ev?.status === 'cancelled' || ev?.status === 'no_show' || !ev) {
+      if (fresh.cancel_decision === 'keep' || ev?.status === 'no_show') await keepDeposit(db, fresh)
+      else await refundDeposit(db, deps, fresh)
+    }
+  } catch (err) {
+    if (!isReadOnlyError(err)) throw err
+    console.error('[booking-deposits] read-only account: deposit stays paid, the sweep confirms it later')
   }
   return true
 }
@@ -216,7 +271,12 @@ export async function markPaid(db: SupabaseClient, deps: DepositDeps, dep: Depos
 async function confirmIfScheduled(db: SupabaseClient, deps: DepositDeps, dep: DepositRow): Promise<boolean> {
   const ev = await deps.event(db, dep.account_id, dep.event_id)
   if (ev?.status !== 'scheduled') return false
-  await deps.setStatus(db, dep.account_id, dep.event_id, 'confirmed')
+  try {
+    await deps.setStatus(db, dep.account_id, dep.event_id, 'confirmed')
+  } catch (err) {
+    if (isReadOnlyError(err)) return false
+    throw err
+  }
   return true
 }
 
@@ -240,13 +300,21 @@ export async function keepDeposit(db: SupabaseClient, dep: DepositRow): Promise<
 
 /**
  * Asks Asaas to refund a paid deposit (Pix refund) and records it once Asaas says it is done.
- * The claim (refund_requested_at) is taken first, so two callers cannot both ask; if Asaas refuses,
- * the claim is dropped and the sweep tries again.
+ * The settings and the client are resolved BEFORE the claim, so a missing key can never leave a claim behind.
+ * The claim (refund_requested_at) is taken once, so two callers cannot both ask; if Asaas refuses, or anything
+ * after the claim fails before the call was made, the claim is released and the sweep tries again.
+ * Never refunds a deposit decided as 'keep' (customer cancelled outside the window) or behind an open closing.
  */
 export async function refundDeposit(db: SupabaseClient, deps: DepositDeps, dep: DepositRow): Promise<'refunded' | 'requested' | 'skipped'> {
+  const fresh = await getDepositById(db, dep.id)
+  if (!fresh || fresh.status !== 'paid' || fresh.refund_requested_at || fresh.cancel_decision === 'keep') return 'skipped'
+  if (await hasOpenClosing(db, fresh.account_id, fresh.event_id)) return 'skipped'
+
+  const api = deps.client(await settingsFor(db, dep.account_id))
+  const now = deps.now().toISOString()
   const claim = await db
     .from('booking_deposits')
-    .update({ refund_requested_at: deps.now().toISOString() })
+    .update({ refund_requested_at: now, refund_first_requested_at: fresh.refund_first_requested_at ?? now })
     .eq('id', dep.id)
     .eq('status', 'paid')
     .is('refund_requested_at', null)
@@ -255,26 +323,71 @@ export async function refundDeposit(db: SupabaseClient, deps: DepositDeps, dep: 
   if (claim.error) fail('deposit update', claim.error)
   if (!claim.data) return 'skipped'
 
-  const api = deps.client(await settingsFor(db, dep.account_id))
+  const release = () => db.from('booking_deposits').update({ refund_requested_at: null }).eq('id', dep.id).eq('status', 'paid')
+  let asked = false
   try {
-    await api.refundPayment(dep.asaas_payment_id, 'Devolução do sinal do agendamento')
-  } catch (err) {
-    // Maybe it was already refunded (a retry): read before giving up.
-    const verdict = await readVerdict(api, dep).catch(() => null)
-    if (verdict?.kind === 'refunded') {
+    try {
+      asked = true
+      await api.refundPayment(dep.asaas_payment_id, 'Devolução do sinal do agendamento')
+    } catch (err) {
+      // Maybe it was already refunded (a retry): read before giving up.
+      const verdict = await readVerdict(api, dep).catch(() => null)
+      if (verdict?.kind === 'refunded') {
+        await markRefunded(db, deps, dep)
+        return 'refunded'
+      }
+      if (verdict?.kind === 'refunding') return 'requested'
+      await release()
+      throw err
+    }
+    const verdict = await readVerdict(api, dep)
+    if (verdict.kind === 'refunded') {
       await markRefunded(db, deps, dep)
       return 'refunded'
     }
-    if (verdict?.kind === 'refunding') return 'requested'
-    await db.from('booking_deposits').update({ refund_requested_at: null }).eq('id', dep.id).eq('status', 'paid')
+    return 'requested'
+  } catch (err) {
+    if (!asked) await release()
     throw err
   }
+}
+
+/** Retries a refund Asaas never finished: still paid 10 minutes after the request means the request got lost. */
+export const REFUND_RETRY_MS = 10 * 60_000
+
+export async function recheckRefund(db: SupabaseClient, deps: DepositDeps, dep: DepositRow): Promise<'refunded' | 'requested' | 'none'> {
+  const api = deps.client(await settingsFor(db, dep.account_id))
   const verdict = await readVerdict(api, dep)
-  if (verdict.kind === 'refunded') {
-    await markRefunded(db, deps, dep)
-    return 'refunded'
+  if (verdict.kind === 'refunded') return (await markRefunded(db, deps, dep)) ? 'refunded' : 'none'
+  if (verdict.kind === 'paid' && dep.refund_requested_at && deps.now().getTime() - Date.parse(dep.refund_requested_at) > REFUND_RETRY_MS) {
+    const released = await db
+      .from('booking_deposits')
+      .update({ refund_requested_at: null })
+      .eq('id', dep.id)
+      .eq('status', 'paid')
+      .eq('refund_requested_at', dep.refund_requested_at)
+      .select('id')
+      .maybeSingle()
+    if (released.error) fail('deposit update', released.error)
+    if (released.data) return (await refundDeposit(db, deps, { ...dep, refund_requested_at: null })) === 'refunded' ? 'refunded' : 'requested'
   }
-  return 'requested'
+  return 'none'
+}
+
+/** 24 h after the first try the refund is a terminal state: staff see it and return the money by hand. */
+export async function failRefund(db: SupabaseClient, deps: DepositDeps, dep: DepositRow): Promise<boolean> {
+  const won = await changeStatus(db, dep.id, ['paid'], { status: 'refund_failed' })
+  if (!won) return false
+  await logAudit(db, {
+    accountId: dep.account_id,
+    actorUserId: null,
+    actorName: 'Sistema',
+    action: AUDIT_ACTIONS.BOOKING_DEPOSIT_REFUND_FAILED,
+    entityType: 'appointment',
+    entityId: dep.event_id,
+    metadata: { cents: dep.cents },
+  })
+  return true
 }
 
 async function readVerdict(api: TenantAsaas, dep: DepositRow): Promise<PaymentVerdict> {
@@ -361,10 +474,18 @@ export async function settleOnCancel(
 ): Promise<'refund' | 'keep' | 'void' | 'none'> {
   const dep = await getDeposit(db, input.accountId, input.eventId)
   if (!dep) return 'none'
+  // A closed bill was settled at the counter: nothing moves until an admin reopens it.
+  if (await hasOpenClosing(db, input.accountId, input.eventId)) return 'none'
   const outcome = outcomeOnCancel(dep.status, input.actor, input.withinWindow)
-  if (outcome === 'refund') await refundDeposit(db, deps, dep)
-  else if (outcome === 'keep') await keepDeposit(db, dep)
-  else if (outcome === 'void') await voidDeposit(db, deps, dep)
+  if (outcome === 'refund') {
+    await setDecision(db, dep.id, 'refund')
+    await refundDeposit(db, deps, dep)
+  } else if (outcome === 'keep') {
+    await setDecision(db, dep.id, 'keep')
+    await keepDeposit(db, dep)
+  } else if (outcome === 'void') {
+    await voidDeposit(db, deps, dep)
+  }
   return outcome
 }
 
@@ -410,10 +531,19 @@ async function ensureCustomer(
 
 export type ChargeResult = { ok: true; deposit: DepositView } | { ok: false; message: string }
 
+class DepositSaveError extends Error {
+  constructor(readonly code: string | null) {
+    super(`deposit save failed: ${code ?? 'unknown'}`)
+  }
+}
+
 /**
- * Creates the Pix charge for a freshly booked appointment. On ANY failure the appointment is cancelled
- * at once (nothing stays reserved without its deposit) and the charge, if it was made, is deleted.
- * Calling it again for the same appointment returns the deposit that exists.
+ * Creates the Pix charge for a freshly booked appointment. On a real failure the appointment is cancelled
+ * at once (nothing stays reserved without its deposit) and the charge, if it was made, is deleted. If even
+ * that cancel fails it is logged loudly and the sweep (`no_deposit`) cancels it a few minutes later.
+ * Calling it again for the same appointment returns the deposit that exists; two calls racing on the same
+ * appointment keep ONE charge: the loser deletes only its own charge and returns the winner's deposit,
+ * and never cancels the appointment.
  */
 export async function chargeDeposit(
   db: SupabaseClient,
@@ -439,10 +569,12 @@ export async function chargeDeposit(
   try {
     const customer = await ensureCustomer(db, api, input.accountId, input.contactId, input.cpf)
     stage = 'charge'
+    const expiresAt = new Date(now.getTime() + input.settings.hold_minutes * 60_000)
     const payment = await api.createPixPayment({
       customer,
       value: input.cents / 100,
-      dueDate: todayIn(input.timezone, now),
+      // The day the hold ENDS in the company's timezone: a hold that crosses midnight must not be due "yesterday".
+      dueDate: todayIn(input.timezone, expiresAt),
       description: `Sinal - ${input.serviceName}`.slice(0, 200),
       externalReference: input.eventId,
     })
@@ -460,20 +592,37 @@ export async function chargeDeposit(
       status: 'pending',
       pix_payload: qr.payload,
       pix_qr: qr.encodedImage,
-      expires_at: new Date(now.getTime() + input.settings.hold_minutes * 60_000).toISOString(),
+      expires_at: expiresAt.toISOString(),
       paid_at: null,
       refund_requested_at: null,
+      refund_first_requested_at: null,
       refunded_at: null,
+      cancel_decision: null,
+      last_checked_at: null,
     }
-    const saved = await db.from('booking_deposits').insert(row)
-    if (saved.error) throw new Error(`deposit save failed: ${saved.error.code ?? 'unknown'}`)
+    // Saved only if the company's Asaas connection is still the one this charge was made on.
+    const saved = await db.rpc('booking_deposit_insert', { p_row: row, p_expected_version: input.settings.version })
+    if (saved.error) throw new DepositSaveError(saved.error.code ?? null)
     return { ok: true, deposit: depositView(row) }
   } catch (err) {
-    if (paymentId) await api.deletePayment(paymentId).catch(() => undefined)
-    await deps.setStatus(db, input.accountId, input.eventId, 'cancelled').catch(() => undefined)
+    if (err instanceof DepositSaveError && err.code === '23505') {
+      // The same appointment was charged by a parallel request: keep theirs, drop only our extra charge.
+      if (paymentId) await api.deletePayment(paymentId).catch((e: unknown) => console.error('[booking-deposits] extra charge not deleted:', e instanceof Error ? e.name : 'error'))
+      const winner = await getDeposit(db, input.accountId, input.eventId)
+      if (winner) return { ok: true, deposit: depositView(winner) }
+    }
+    if (paymentId) await api.deletePayment(paymentId).catch((e: unknown) => console.error('[booking-deposits] charge not deleted:', e instanceof Error ? e.name : 'error'))
+    await deps.setStatus(db, input.accountId, input.eventId, 'cancelled').catch((e: unknown) =>
+      // Not swallowed: the appointment stays reserved without a deposit until the sweep (`no_deposit`) cancels it.
+      console.error('[booking-deposits] CANCEL-AFTER-FAILED-CHARGE failed, the sweep will retry:', e instanceof Error ? e.name : 'error'),
+    )
     // No key, no CPF and no body in the log: only where it failed.
     console.error('[booking-deposits] charge failed at', stage, err instanceof Error ? err.name : 'error')
-    return { ok: false, message: describeDepositFailure(err, stage).message }
+    const changed = err instanceof DepositSaveError && err.code === 'AG017'
+    return {
+      ok: false,
+      message: changed ? 'O pagamento do sinal está indisponível no momento. Fale com a empresa.' : describeDepositFailure(err, stage).message,
+    }
   }
 }
 
@@ -486,19 +635,30 @@ export interface SweepResult {
   deposits_paid: number
   refunded: number
   kept: number
+  refund_failed: number
   deposit_errors: number
 }
 
 /** The tick has 55 s; each Asaas call can take 15, so the sweep stops starting new work after `budgetMs`. */
-export async function sweepDeposits(db: SupabaseClient, deps: DepositDeps, limit = 50, budgetMs = 35_000): Promise<SweepResult> {
+export async function sweepDeposits(db: SupabaseClient, deps: DepositDeps, limit = 50, budgetMs = 20_000): Promise<SweepResult> {
   const started = Date.now()
-  const out: SweepResult = { expired: 0, deposits_paid: 0, refunded: 0, kept: 0, deposit_errors: 0 }
+  const out: SweepResult = { expired: 0, deposits_paid: 0, refunded: 0, kept: 0, refund_failed: 0, deposit_errors: 0 }
   const list = await db.rpc('booking_deposits_to_settle', { p_limit: limit })
   if (list.error) fail('sweep list', list.error)
-  const rows = (list.data ?? []) as { id: string; account_id: string; reason: string }[]
+  const rows = (list.data ?? []) as { id: string; account_id: string; event_id: string; reason: string }[]
   for (const item of rows) {
     if (Date.now() - started > budgetMs) break
     try {
+      if (item.reason === 'no_deposit') {
+        // A client booking that needed a deposit and never got one: nothing may stay reserved without it.
+        if (await getDeposit(db, item.account_id, item.event_id)) continue
+        const ev = await deps.event(db, item.account_id, item.event_id)
+        if (ev?.status === 'scheduled') {
+          await deps.setStatus(db, item.account_id, item.event_id, 'cancelled')
+          out.expired += 1
+        }
+        continue
+      }
       const res = await db.from('booking_deposits').select(DEPOSIT_COLUMNS).eq('id', item.id).eq('account_id', item.account_id).maybeSingle()
       if (res.error) fail('deposit read', res.error)
       const dep = res.data as DepositRow | null
@@ -521,8 +681,10 @@ export async function sweepDeposits(db: SupabaseClient, deps: DepositDeps, limit
       } else if (item.reason === 'confirm') {
         if (await confirmIfScheduled(db, deps, dep)) out.deposits_paid += 1
       } else if (item.reason === 'refund_check') {
-        if ((await reconcileDeposit(db, deps, dep)) === 'refunded') out.refunded += 1
+        if ((await recheckRefund(db, deps, dep)) === 'refunded') out.refunded += 1
         else await touch(db, dep.id)
+      } else if (item.reason === 'refund_failed') {
+        if (await failRefund(db, deps, dep)) out.refund_failed += 1
       }
     } catch (err) {
       out.deposit_errors += 1
@@ -534,7 +696,7 @@ export async function sweepDeposits(db: SupabaseClient, deps: DepositDeps, limit
 }
 
 // ------------------------------------------------------------
-// The webhook (POST /api/agendar/pagamento/[token])
+// The webhook (POST /api/agendar/pagamento/[id])
 // ------------------------------------------------------------
 
 const PAYMENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
@@ -542,23 +704,22 @@ const PAYMENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
 export type WebhookOutcome = { status: 200; body: { ok: true; action?: Reconciled; ignored?: true } } | { status: 401 | 500; body: { error: string } }
 
 /**
- * `urlToken` is the path segment, `headerToken` the `asaas-access-token` header. Both must be the account's
- * token (compared as SHA-256 in constant time). The body only says WHICH charge to look at; the charge is
- * read again from that company's own Asaas and must match our deposit before anything changes.
+ * `pathId` is the random per-account id in the URL (it appears in logs, so it is only an address); the secret
+ * is the `asaas-access-token` header, compared as SHA-256 in constant time against the stored hash. The body only
+ * says WHICH charge to look at; the charge is read again from that company's own Asaas and must match our
+ * deposit (id, customer, value) before anything changes.
  */
 export async function handlePaymentWebhook(
   db: SupabaseClient,
   deps: DepositDeps,
-  input: { urlToken: string | null; headerToken: string | null; body: unknown },
+  input: { pathId: string | null; headerToken: string | null; body: unknown },
 ): Promise<WebhookOutcome> {
   const unauthorized: WebhookOutcome = { status: 401, body: { error: 'unauthorized' } }
-  if (!input.urlToken || !TOKEN_RE.test(input.urlToken)) return unauthorized
-  const found = await db.from('booking_payment_settings').select('account_id, webhook_token_hash').eq('webhook_token_hash', hashToken(input.urlToken)).maybeSingle()
+  if (!input.pathId || !PATH_ID_RE.test(input.pathId)) return unauthorized
+  const found = await db.from('booking_payment_settings').select('account_id, webhook_token_hash').eq('webhook_path_id', input.pathId).maybeSingle()
   if (found.error) return { status: 500, body: { error: 'lookup failed' } }
   const settings = found.data as { account_id: string; webhook_token_hash: string } | null
-  if (!settings || !tokenMatchesHash(input.urlToken, settings.webhook_token_hash) || !tokenMatchesHash(input.headerToken, settings.webhook_token_hash)) {
-    return unauthorized
-  }
+  if (!settings || !tokenMatchesHash(input.headerToken, settings.webhook_token_hash)) return unauthorized
 
   const payment = (input.body as { payment?: { id?: unknown } } | null)?.payment
   const paymentId = typeof payment?.id === 'string' && PAYMENT_ID_RE.test(payment.id) ? payment.id : null

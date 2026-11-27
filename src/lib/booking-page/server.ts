@@ -39,9 +39,11 @@ import {
   depositView,
   getDeposit,
   getDepositsByEvent,
+  claimCheck,
   keepDeposit,
   loadSettings as loadPaymentSettings,
   reconcileDeposit,
+  setDecision,
   settleOnCancel,
   type DepositView,
 } from '@/lib/booking-deposits/service'
@@ -765,25 +767,49 @@ export async function cancelForClient(
   now: Date = new Date(),
 ): Promise<CancelResult> {
   const ev = await ownAppointment(db, page, session, eventId)
-  const dep = await getDeposit(db, page.account_id, ev.id)
+  // Nothing is cancelled (and no deposit moves) once the time has started.
+  if (Date.parse(ev.starts_at) <= now.getTime()) {
+    throw new AgendaError('forbidden', 'O horário já começou. Fale com a empresa.')
+  }
+  const deps = depositDeps()
+  let dep = await getDeposit(db, page.account_id, ev.id)
+  // An unpaid deposit may have been paid a second ago: read Asaas first, so "pay and cancel fast" is decided on the truth.
+  if (dep?.status === 'pending') {
+    try {
+      await reconcileDeposit(db, deps, dep)
+    } catch (err) {
+      console.error('[agendar] deposit check before cancel failed:', err instanceof Error ? err.name : 'error')
+    }
+    dep = (await getDeposit(db, page.account_id, ev.id)) ?? dep
+  }
   const inWindow = canClientChange(page, 'cancel', ev.starts_at, now)
   // With a deposit the customer may cancel after the window too (they lose it, and the screen said so first).
   const allowed = inWindow || (page.allow_cancel && !!dep && ['pending', 'paid', 'kept'].includes(dep.status))
   if (!allowed) {
     throw new AgendaError('forbidden', 'Não é mais possível cancelar por aqui. Fale com a empresa.')
   }
-  const outcome = dep ? outcomeOnCancel(dep.status, 'client', withinChangeWindow(ev.starts_at, now, page.change_limit_hours)) : 'none'
-  const deps = depositDeps()
-  // Outside the window the company keeps it: record that BEFORE cancelling, so no retry can ever refund it.
-  if (outcome === 'keep' && dep) await keepDeposit(db, dep)
-  await setAppointmentStatus(db, { accountId: page.account_id, eventId, status: 'cancelled', now }, db)
-  if (outcome === 'refund' || outcome === 'void') {
-    try {
-      await settleOnCancel(db, deps, { accountId: page.account_id, eventId, actor: 'client', withinWindow: true })
-    } catch (err) {
-      // The appointment is cancelled; the sweep finishes the refund / the charge removal within a minute.
-      console.error('[agendar] deposit settle failed (the sweep retries):', err instanceof Error ? err.name : 'error')
+  const withinWindow = withinChangeWindow(ev.starts_at, now, page.change_limit_hours)
+  const outcome = dep ? outcomeOnCancel(dep.status, 'client', withinWindow) : 'none'
+
+  // The destination of the money is recorded BEFORE the cancel (and undone if the cancel fails): from this moment
+  // no refund path, retry or sweep can send a "kept" deposit back, and a late payment follows the same rule.
+  const decided = !!dep && outcome !== 'none'
+  if (decided && dep) await setDecision(db, dep.id, withinWindow ? 'refund' : 'keep')
+  try {
+    await setAppointmentStatus(db, { accountId: page.account_id, eventId, status: 'cancelled', now }, db)
+  } catch (err) {
+    // The appointment is still there: nothing was forfeited.
+    if (decided && dep) await setDecision(db, dep.id, dep.cancel_decision).catch(() => undefined)
+    throw err
+  }
+  try {
+    if (outcome === 'keep' && dep) await keepDeposit(db, dep)
+    else if (outcome === 'refund' || outcome === 'void') {
+      await settleOnCancel(db, deps, { accountId: page.account_id, eventId, actor: 'client', withinWindow })
     }
+  } catch (err) {
+    // The appointment is cancelled and the decision is stored; the sweep finishes the refund / the charge removal.
+    console.error('[agendar] deposit settle failed (the sweep retries):', err instanceof Error ? err.name : 'error')
   }
   return { deposit: outcome === 'refund' ? 'refunded' : outcome === 'keep' ? 'kept' : outcome === 'void' ? 'voided' : 'none' }
 }
@@ -807,7 +833,8 @@ export async function clientDepositStatus(
   }
   let dep = await getDeposit(db, page.account_id, ev.id)
   if (!dep) return null
-  if (dep.status === 'pending') {
+  // Asaas is read at most once every 8 s per deposit (a compare-and-swap claim); in between the stored state answers.
+  if (dep.status === 'pending' && (await claimCheck(db, dep, new Date()))) {
     try {
       await reconcileDeposit(db, depositDeps(), dep)
     } catch (err) {

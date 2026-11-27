@@ -68,6 +68,9 @@ export const AUDIT_ACTIONS = {
   BOOKING_DEPOSIT_SETTINGS_UPDATED: 'booking.deposit_settings_updated',
   BOOKING_CLOSED: 'booking.closed',
   BOOKING_REOPENED: 'booking.reopened',
+  BOOKING_DEPOSIT_REFUNDED: 'booking.deposit_refunded',
+  BOOKING_DEPOSIT_KEPT: 'booking.deposit_kept',
+  BOOKING_DEPOSIT_REFUND_FAILED: 'booking.deposit_refund_failed',
 } as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[keyof typeof AUDIT_ACTIONS]
@@ -132,6 +135,9 @@ export const AUDIT_ACTION_LABELS: Record<Language, Record<AuditAction, string>> 
     'booking.deposit_settings_updated': 'Regras do sinal do agendamento alteradas',
     'booking.closed': 'Conta de um atendimento fechada',
     'booking.reopened': 'Conta de um atendimento reaberta',
+    'booking.deposit_refunded': 'Sinal do agendamento devolvido',
+    'booking.deposit_kept': 'Sinal do agendamento retido pela empresa',
+    'booking.deposit_refund_failed': 'Estorno do sinal não concluído: devolver manualmente',
   },
   'en-US': {
     'member.invited': 'Member invited',
@@ -181,6 +187,9 @@ export const AUDIT_ACTION_LABELS: Record<Language, Record<AuditAction, string>> 
     'booking.deposit_settings_updated': 'Booking deposit rules changed',
     'booking.closed': 'Bill of an appointment closed',
     'booking.reopened': 'Bill of an appointment reopened',
+    'booking.deposit_refunded': 'Booking deposit refunded',
+    'booking.deposit_kept': 'Booking deposit kept by the company',
+    'booking.deposit_refund_failed': 'Deposit refund not completed: refund it manually',
   },
 }
 

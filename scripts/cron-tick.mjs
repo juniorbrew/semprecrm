@@ -101,7 +101,7 @@ function summarise(body) {
     if (i.errors) parts.push(`inactive_errors=${i.errors}`)
   }
   if (body.lead_events_purged != null) parts.push(`lead_events_purged=${body.lead_events_purged}`)
-  for (const k of ['advanced', 'timed_out', 'expired', 'runs', 'connections', 'synced', 'errors', 'revoked', 'claimed', 'replied', 'handoff', 'woken', 'warnings', 'breaches', 'notified', 'attempted', 'sent', 'skipped', 'failed', 'delivered', 'retrying', 'purged', 'refreshed', 'checked', 'sessions_purged', 'cancelled', 'paused', 'kept', 'deposits_paid', 'deposit_errors']) {
+  for (const k of ['advanced', 'timed_out', 'expired', 'runs', 'connections', 'synced', 'errors', 'revoked', 'claimed', 'replied', 'handoff', 'woken', 'warnings', 'breaches', 'notified', 'attempted', 'sent', 'skipped', 'failed', 'delivered', 'retrying', 'purged', 'refreshed', 'checked', 'sessions_purged', 'cancelled', 'paused', 'kept', 'deposits_paid', 'deposit_errors', 'refund_failed']) {
     if (k in body) parts.push(`${k}=${body[k]}`)
   }
   return parts.join(' ')

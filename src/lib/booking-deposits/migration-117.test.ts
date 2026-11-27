@@ -48,18 +48,23 @@ describe('migration 117 contract', () => {
   it('every function has a fixed search_path, an owner and a narrow grant (076 rule)', () => {
     expect(functions).toEqual([
       'public.booking_cents_sum',
+      'public.booking_payment_settings_deposit_since',
       'public.booking_deposits_tenant_check',
       'public.booking_close_appointment',
       'public.booking_reopen_closing',
-      'public.booking_deposits_to_settle',
+      'public.booking_payments_change',
+      'public.booking_deposit_insert',
+      'public.booking_closing_status_guard',
     ])
+    // booking_deposits_to_settle is dropped and created again (its columns changed), so it is not a REPLACE.
+    expect(sql).toMatch(/CREATE FUNCTION public\.booking_deposits_to_settle\(/)
     for (const fn of functions) {
       const start = sql.indexOf(`CREATE OR REPLACE FUNCTION ${fn}(`)
       const header = sql.slice(start, sql.indexOf('$$', start))
       expect(header, fn).toContain('SET search_path = public, pg_temp')
       expect(sql, fn).toMatch(new RegExp(`REVOKE ALL ON FUNCTION ${fn.replace('.', '\\.')}\\([^)]*\\) FROM PUBLIC, anon, authenticated`))
     }
-    for (const fn of ['booking_close_appointment', 'booking_reopen_closing', 'booking_deposits_to_settle']) {
+    for (const fn of ['booking_close_appointment', 'booking_reopen_closing', 'booking_deposits_to_settle', 'booking_payments_change', 'booking_deposit_insert']) {
       expect(sql).toMatch(new RegExp(`GRANT EXECUTE ON FUNCTION public\\.${fn}\\([^)]*\\) TO service_role;`))
     }
     expect(sql).toContain('SECURITY DEFINER')
@@ -89,7 +94,36 @@ describe('migration 117 contract', () => {
       expect(rollback).toContain(`DROP FUNCTION IF EXISTS public.${fn}`)
     }
     expect(rollback).toMatch(/READ FIRST/)
-    expect(rollback).toMatch(/status = 'pending'/)
+    expect(rollback).toMatch(/'pending'/)
+    expect(rollback).toMatch(/refund_failed/)
+    expect(rollback).toContain('DROP TRIGGER IF EXISTS booking_closing_status_guard ON public.calendar_events')
+  })
+
+  it('the secret is not in the settings columns a user can read, nor is the address id', () => {
+    const grant = sql.match(/GRANT SELECT \(([^)]*)\)\s+ON TABLE public\.booking_payment_settings TO authenticated/)
+    expect(grant![1]).not.toContain('webhook_path_id')
+    expect(grant![1]).not.toContain('version')
+  })
+
+  it('fixes the money races in the database: atomic swap, versioned insert, decision column, terminal refund state', () => {
+    expect(sql).toMatch(/PERFORM 1 FROM public\.booking_payment_settings WHERE account_id = p_account_id FOR UPDATE/)
+    expect(sql).toMatch(/FROM public\.booking_payment_settings WHERE account_id = \(p_row->>'account_id'\)::uuid FOR SHARE/)
+    expect(sql).toContain("'refund_failed'")
+    expect(sql).toMatch(/cancel_decision IS NULL OR cancel_decision IN \('refund', 'keep'\)/)
+    expect(sql).toMatch(/d\.cancel_decision = 'keep' THEN 'keep'/)
+  })
+
+  it('refuses to leave a closed bill by changing the appointment (trigger), and caps an agent\'s discount at 20%', () => {
+    expect(sql).toMatch(/CREATE TRIGGER booking_closing_status_guard BEFORE UPDATE OF status ON public\.calendar_events/)
+    expect(sql).toMatch(/p_discount_cents::bigint \* 5 > v_sum/)
+    expect(sql).toContain("USING ERRCODE = 'AG018'")
+  })
+
+  it('no sweep reason acts on a closed bill or a read-only account', () => {
+    const fn = sql.slice(sql.indexOf('CREATE FUNCTION public.booking_deposits_to_settle('))
+    expect(fn).toContain('NOT oc.has_open')
+    expect(fn).toContain('w.writable')
+    expect(fn).toContain("'no_deposit'")
   })
 
   it('has a SQL test that never commits', () => {

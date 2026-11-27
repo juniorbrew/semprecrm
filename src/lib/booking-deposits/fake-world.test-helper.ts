@@ -21,6 +21,8 @@ export const EVENT = '00000000-0000-4000-8000-0000000000e1'
 export const CONTACT = '00000000-0000-4000-8000-0000000000c1'
 export const TOKEN = 'a'.repeat(64)
 export const OTHER_TOKEN = 'b'.repeat(64)
+export const PATH_ID = '1'.repeat(32)
+export const OTHER_PATH_ID = '2'.repeat(32)
 export const NOW = new Date('2030-01-07T12:00:00.000Z')
 
 type Row = Record<string, unknown>
@@ -106,6 +108,8 @@ export function makeWorld(over: { settings?: Partial<PaymentSettings>; eventStat
     asaas_env: 'sandbox',
     asaas_key_enc: 'enc',
     webhook_token_hash: hashToken(TOKEN),
+    webhook_path_id: PATH_ID,
+    version: 0,
     asaas_webhook_id: 'wh_1',
     deposit_mode: 'percent',
     deposit_fixed_cents: null,
@@ -116,10 +120,11 @@ export function makeWorld(over: { settings?: Partial<PaymentSettings>; eventStat
   const tables: Record<string, Row[]> = {
     booking_payment_settings: [
       settings,
-      { account_id: OTHER_ACC, asaas_env: 'sandbox', asaas_key_enc: 'enc2', webhook_token_hash: hashToken(OTHER_TOKEN), deposit_mode: 'none', hold_minutes: 30 },
+      { account_id: OTHER_ACC, asaas_env: 'sandbox', asaas_key_enc: 'enc2', webhook_token_hash: hashToken(OTHER_TOKEN), webhook_path_id: OTHER_PATH_ID, version: 0, deposit_mode: 'none', hold_minutes: 30 },
     ],
     booking_deposits: [],
     booking_asaas_customers: [],
+    booking_closings: [],
     contacts: [{ id: CONTACT, account_id: ACC, name: 'Ana Souza', phone: '+5511987654321' }],
     agenda_services: [{ id: 'svc1', account_id: ACC, name: 'Corte', price_cents: 8000 }],
     calendar_events: [{ id: EVENT, account_id: ACC, status: over.eventStatus ?? 'scheduled' }],
@@ -135,19 +140,40 @@ export function makeWorld(over: { settings?: Partial<PaymentSettings>; eventStat
       if (!ev) continue
       let reason: string | null = null
       const requested = d.refund_requested_at ? Date.parse(d.refund_requested_at as string) : null
-      if (d.status === 'pending' && Date.parse(d.expires_at as string) <= clock.now.getTime()) reason = 'expired'
+      const openClosing = tables.booking_closings.some((c) => c.event_id === d.event_id && !c.reopened_at)
+      const firstReq = d.refund_first_requested_at ? Date.parse(d.refund_first_requested_at as string) : null
+      if (d.status === 'paid' && firstReq && firstReq <= clock.now.getTime() - 24 * 3_600_000) reason = 'refund_failed'
+      else if (d.status === 'pending' && Date.parse(d.expires_at as string) <= clock.now.getTime()) reason = 'expired'
       else if (d.status === 'pending' && !['scheduled', 'confirmed'].includes(ev.status as string)) reason = 'orphan'
-      else if (d.status === 'paid' && !requested && ev.status === 'cancelled') reason = 'refund'
+      else if (d.status === 'paid' && !requested && ev.status === 'cancelled' && !openClosing && d.cancel_decision === 'keep') reason = 'keep'
+      else if (d.status === 'paid' && !requested && ev.status === 'cancelled' && !openClosing) reason = 'refund'
       else if (d.status === 'paid' && !requested && ev.status === 'no_show') reason = 'keep'
       else if (d.status === 'paid' && !requested && ev.status === 'scheduled') reason = 'confirm'
-      else if (d.status === 'paid' && requested && requested <= clock.now.getTime() - 60_000) reason = 'refund_check'
+      else if (d.status === 'paid' && requested && !openClosing && requested <= clock.now.getTime() - 60_000) reason = 'refund_check'
       if (reason) out.push({ id: d.id as string, account_id: d.account_id as string, event_id: d.event_id as string, reason })
     }
-    return out
+    return [...out, ...extraSettle]
+  }
+  const extraSettle: { id: string; account_id: string; event_id: string; reason: string }[] = []
+
+  /** booking_deposit_insert: the version check and the unique keys, as in SQL. */
+  const insertDeposit = (args: Record<string, unknown>) => {
+    const row = args.p_row as Row
+    const st = tables.booking_payment_settings.find((x) => x.account_id === row.account_id)
+    if (!st || !st.asaas_key_enc || st.version !== args.p_expected_version) return { data: null, error: { code: 'AG017', message: 'booking_payments_changed' } }
+    if (tables.booking_deposits.some((d) => d.event_id === row.event_id || (d.account_id === row.account_id && d.asaas_payment_id === row.asaas_payment_id))) {
+      return { data: null, error: { code: '23505', message: 'duplicate key' } }
+    }
+    tables.booking_deposits.push({ ...row, status: 'pending', paid_at: null, refund_requested_at: null, refund_first_requested_at: null, refunded_at: null, cancel_decision: null, last_checked_at: null })
+    return { data: row, error: null }
   }
 
   const fake = makeFakeDb(tables, {
-    rpc: (fn) => (fn === 'booking_deposits_to_settle' ? { data: toSettle(), error: null } : { data: null, error: { message: `no rpc ${fn}` } }),
+    rpc: (fn, args) => {
+      if (fn === 'booking_deposits_to_settle') return { data: toSettle(), error: null }
+      if (fn === 'booking_deposit_insert') return insertDeposit(args)
+      return { data: null, error: { message: `no rpc ${fn}` } }
+    },
   })
 
   const deps: DepositDeps = {
@@ -167,7 +193,7 @@ export function makeWorld(over: { settings?: Partial<PaymentSettings>; eventStat
   const settingsRow = settings as unknown as PaymentSettings
   const deposit = () => tables.booking_deposits[0] as Row | undefined
   const event = () => tables.calendar_events[0] as Row
-  return { db: fake.db, tables, asaas, deps, clock, statusCalls, settings: settingsRow, deposit, event, rpcCalls: fake.rpcCalls }
+  return { db: fake.db, tables, asaas, deps, clock, statusCalls, settings: settingsRow, deposit, event, rpcCalls: fake.rpcCalls, extraSettle }
 }
 
 /** A pending deposit already charged (as chargeDeposit leaves it). */
@@ -187,7 +213,10 @@ export function seedPending(w: ReturnType<typeof makeWorld>, over: Row = {}) {
     expires_at: new Date(NOW.getTime() + 30 * 60_000).toISOString(),
     paid_at: null,
     refund_requested_at: null,
+    refund_first_requested_at: null,
     refunded_at: null,
+    cancel_decision: null,
+    last_checked_at: null,
     ...over,
   })
 }

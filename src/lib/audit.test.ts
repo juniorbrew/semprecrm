@@ -54,7 +54,7 @@ describe('audit catalogue', () => {
   })
 
   it('contains the 22 spec actions plus account.registration_updated (042)', () => {
-    expect(AUDIT_ACTION_LIST).toHaveLength(47)
+    expect(AUDIT_ACTION_LIST).toHaveLength(50)
     expect(AUDIT_ACTION_LIST).toContain('account.registration_updated')
     expect(AUDIT_ACTION_LIST).toContain('member.role_changed')
     expect(AUDIT_ACTION_LIST).toContain('plan.changed')
@@ -64,7 +64,7 @@ describe('audit catalogue', () => {
     expect(AUDIT_ACTION_LIST).toContain('ai.agents_changed')
     expect(AUDIT_ACTION_LIST).toContain('meta_channel.taken_over')
     expect(AUDIT_ACTION_LIST).toContain('meta_channel.lost')
-    for (const a of ['booking.payments_connected', 'booking.payments_disconnected', 'booking.deposit_settings_updated', 'booking.closed', 'booking.reopened']) {
+    for (const a of ['booking.payments_connected', 'booking.payments_disconnected', 'booking.deposit_settings_updated', 'booking.closed', 'booking.reopened', 'booking.deposit_refunded', 'booking.deposit_kept', 'booking.deposit_refund_failed']) {
       expect(AUDIT_ACTION_LIST).toContain(a)
     }
   })

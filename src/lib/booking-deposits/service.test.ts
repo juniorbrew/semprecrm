@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { PIX_KEY_MESSAGE, TenantAsaasError } from './asaas'
 import { hashToken } from './core'
-import { ACC, CONTACT, EVENT, makeWorld, NOW, OTHER_TOKEN, seedPending, TOKEN } from './fake-world.test-helper'
+import { ACC, CONTACT, EVENT, makeWorld, NOW, OTHER_PATH_ID, OTHER_TOKEN, PATH_ID, seedPending, TOKEN } from './fake-world.test-helper'
 import {
   chargeDeposit,
   getDeposit,
@@ -15,9 +15,9 @@ import {
   type DepositRow,
 } from './service'
 
-const hook = (w: ReturnType<typeof makeWorld>, over: { urlToken?: string | null; headerToken?: string | null; body?: unknown } = {}) =>
+const hook = (w: ReturnType<typeof makeWorld>, over: { pathId?: string | null; headerToken?: string | null; body?: unknown } = {}) =>
   handlePaymentWebhook(w.db, w.deps, {
-    urlToken: over.urlToken === undefined ? TOKEN : over.urlToken,
+    pathId: over.pathId === undefined ? PATH_ID : over.pathId,
     headerToken: over.headerToken === undefined ? TOKEN : over.headerToken,
     body: over.body === undefined ? { event: 'PAYMENT_RECEIVED', payment: { id: 'pay_1' } } : over.body,
   })
@@ -197,26 +197,27 @@ describe('timeline: a webhook replay', () => {
 })
 
 describe('webhook authentication and matching', () => {
-  it('refuses a wrong, malformed, missing or foreign token', async () => {
+  it('refuses a wrong, malformed, missing or foreign address or secret', async () => {
     const w = makeWorld()
     seedPending(w)
     w.asaas.payments.get('pay_1')!.status = 'RECEIVED'
-    for (const bad of [{ urlToken: 'c'.repeat(64) }, { urlToken: 'nope' }, { urlToken: null }, { urlToken: TOKEN.toUpperCase() }]) {
+    for (const bad of [{ pathId: 'f'.repeat(32) }, { pathId: 'nope' }, { pathId: null }, { pathId: 'g'.repeat(32) }, { pathId: TOKEN }]) {
       expect((await hook(w, bad)).status).toBe(401)
     }
     expect((await hook(w, { headerToken: null })).status).toBe(401)
     expect((await hook(w, { headerToken: 'c'.repeat(64) })).status).toBe(401)
-    expect((await hook(w, { headerToken: hashToken(TOKEN) })).status).toBe(401) // the stored hash is not the token
+    expect((await hook(w, { headerToken: hashToken(TOKEN) })).status).toBe(401) // the stored hash is not the secret
+    expect((await hook(w, { headerToken: PATH_ID })).status).toBe(401) // the address is not the secret
     expect(w.deposit()!.status).toBe('pending')
     expect(w.asaas.calls).toEqual([]) // nothing was even read from Asaas
   })
 
-  it('another company\'s token cannot touch this company\'s deposit', async () => {
+  it("another company's address and secret cannot touch this company's deposit", async () => {
     const w = makeWorld()
     seedPending(w)
     w.asaas.payments.get('pay_1')!.status = 'RECEIVED'
-    const r = await hook(w, { urlToken: OTHER_TOKEN, headerToken: OTHER_TOKEN })
-    // That token is valid, for the other account, whose deposits do not include pay_1.
+    const r = await hook(w, { pathId: OTHER_PATH_ID, headerToken: OTHER_TOKEN })
+    // Valid for the other account, whose deposits do not include pay_1.
     expect(r).toEqual({ status: 200, body: { ok: true, ignored: true } })
     expect(w.deposit()!.status).toBe('pending')
     expect(w.event().status).toBe('scheduled')

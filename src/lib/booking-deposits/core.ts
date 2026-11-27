@@ -14,7 +14,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 export const DEPOSIT_MODES = ['none', 'fixed', 'percent'] as const
 export type DepositMode = (typeof DEPOSIT_MODES)[number]
 
-export const DEPOSIT_STATUSES = ['pending', 'paid', 'refunded', 'kept', 'expired'] as const
+export const DEPOSIT_STATUSES = ['pending', 'paid', 'refunded', 'kept', 'expired', 'refund_failed'] as const
 export type DepositStatus = (typeof DEPOSIT_STATUSES)[number]
 
 /** Deposits under R$ 1,00 are not worth a charge (also the floor of the settings). */
@@ -124,6 +124,12 @@ export function decidePayment(dep: DepositIdentity, payment: AsaasPaymentView | 
 // ------------------------------------------------------------
 
 export const TOKEN_RE = /^[0-9a-f]{64}$/
+/** The per-account address id of the webhook URL: random, public in logs, NOT a secret. */
+export const PATH_ID_RE = /^[0-9a-f]{32}$/
+
+export function newWebhookPathId(): string {
+  return randomBytes(16).toString('hex')
+}
 
 export function newWebhookToken(): string {
   return randomBytes(32).toString('hex')

@@ -42,7 +42,25 @@ function world(opts: { settings?: Record<string, unknown> | null; deposits?: Rec
     booking_payment_settings: opts.settings === null || opts.settings === undefined ? [] : [{ account_id: ACC, ...opts.settings }],
     booking_deposits: opts.deposits ?? [],
   }
-  const fake = makeFakeDb(tables as never)
+  type Row = Record<string, unknown>
+  const t = tables as unknown as Record<string, Row[]>
+  /** booking_payments_change as SQL does it: refuse (AG017) while a deposit is open, then replace the connection. */
+  const fake = makeFakeDb(t, {
+    rpc: (fn, args) => {
+      if (fn !== 'booking_payments_change') return { data: null, error: { message: `no rpc ${fn}` } }
+      calls.push(`rpc:change:${args.p_check_open ? 'checked' : 'unchecked'}`)
+      const open = t.booking_deposits.some(
+        (d) => d.account_id === args.p_account_id && (d.status === 'pending' || (d.status === 'paid' && !['completed', 'no_show'].includes((d.event_status as string) ?? 'scheduled'))),
+      )
+      if (args.p_check_open && open) return { data: null, error: { code: 'AG017', message: 'booking_payments_busy' } }
+      const patch = args.p_patch as Row
+      const row = t.booking_payment_settings.find((r) => r.account_id === args.p_account_id)
+      const next = { account_id: args.p_account_id, ...(row ?? {}), asaas_env: patch.asaas_env ?? null, asaas_key_enc: patch.asaas_key_enc ?? null, webhook_token_hash: patch.webhook_token_hash ?? null, webhook_path_id: patch.webhook_path_id ?? null, asaas_webhook_id: patch.asaas_webhook_id ?? null, ...('deposit_mode' in patch ? { deposit_mode: patch.deposit_mode } : {}) }
+      if (row) Object.assign(row, next)
+      else t.booking_payment_settings.push(next)
+      return { data: next, error: null }
+    },
+  })
   return { ...fake, deps, calls, hooks, state, tables, row: () => tables.booking_payment_settings[0] as Record<string, unknown> | undefined }
 }
 
@@ -50,16 +68,20 @@ const connect = (w: ReturnType<typeof world>, over: Record<string, unknown> = {}
   connectAsaas(w.db, w.deps, { accountId: ACC, env: 'sandbox', key: KEY, siteUrl: SITE, notifyEmail: 'dono@empresa.test', ...over } as never)
 
 describe('connectAsaas', () => {
-  it('checks the key, creates the notice in the company Asaas and saves the key encrypted and the token only hashed', async () => {
+  it('checks the key, creates the notice in the company Asaas and saves the key encrypted, the secret only hashed', async () => {
     const w = world()
     expect(await connect(w)).toEqual({ ok: true })
-    expect(w.calls).toEqual(['checkKey:sandbox', 'createWebhook'])
+    expect(w.calls).toEqual(['checkKey:sandbox', 'createWebhook', 'rpc:change:unchecked'])
     const hook = w.hooks[0]
     expect(hook.authToken).toMatch(TOKEN_RE)
-    expect(hook.url).toBe(`${SITE}/api/agendar/pagamento/${hook.authToken}`)
+    const pathId = hook.url.split('/').pop() as string
+    expect(pathId).toMatch(/^[0-9a-f]{32}$/)
+    expect(hook.url).toBe(`${SITE}/api/agendar/pagamento/${pathId}`)
+    // The secret travels only in the header Asaas sends back, never in the URL (URLs reach proxy logs).
+    expect(hook.url).not.toContain(hook.authToken)
     expect(hook.email).toBe('dono@empresa.test')
     const saved = w.row()!
-    expect(saved).toMatchObject({ asaas_env: 'sandbox', asaas_webhook_id: 'wh_new', webhook_token_hash: hashToken(hook.authToken) })
+    expect(saved).toMatchObject({ asaas_env: 'sandbox', asaas_webhook_id: 'wh_new', webhook_token_hash: hashToken(hook.authToken), webhook_path_id: pathId })
     expect(saved.asaas_key_enc).not.toBe(KEY)
     expect(decrypt(saved.asaas_key_enc as string)).toBe(KEY)
     // Neither the key nor the token itself is stored in clear anywhere.
@@ -112,7 +134,8 @@ describe('connectAsaas', () => {
       settings: { asaas_env: 'production', asaas_key_enc: 'enc-old', webhook_token_hash: hashToken('d'.repeat(64)), asaas_webhook_id: 'wh_old', deposit_mode: 'fixed', deposit_fixed_cents: 3000, hold_minutes: 45 },
     })
     expect(await connect(w)).toEqual({ ok: true })
-    expect(w.calls).toContain('deleteWebhook:wh_old:old')
+    expect(w.calls).toEqual(['checkKey:sandbox', 'createWebhook', 'rpc:change:checked', 'deleteWebhook:wh_old:old'])
+    // new first, old last
     expect(w.row()).toMatchObject({ asaas_env: 'sandbox', asaas_webhook_id: 'wh_new', deposit_mode: 'fixed', deposit_fixed_cents: 3000, hold_minutes: 45 })
     expect(w.row()!.webhook_token_hash).not.toBe(hashToken('d'.repeat(64)))
   })
@@ -120,9 +143,25 @@ describe('connectAsaas', () => {
   it('does not swap the Asaas while a deposit is waiting for payment or for its refund', async () => {
     const pending = world({ settings: { asaas_key_enc: 'enc-old', asaas_env: 'production', webhook_token_hash: hashToken('d'.repeat(64)) }, deposits: [{ account_id: ACC, status: 'pending' }] })
     expect(await connect(pending)).toMatchObject({ ok: false, status: 409 })
-    expect(pending.calls).toEqual([])
+    expect(pending.calls).toContain('deleteWebhook:wh_new:new')
     const refunding = world({ settings: { asaas_key_enc: 'enc-old', asaas_env: 'production', webhook_token_hash: hashToken('d'.repeat(64)) }, deposits: [{ account_id: ACC, status: 'paid', refund_requested_at: '2030-01-01' }] })
     expect(await connect(refunding)).toMatchObject({ ok: false, status: 409 })
+  })
+
+  it('busy at the moment of saving: the new notice is deleted and the old connection is untouched', async () => {
+    const w = world({ settings: { asaas_key_enc: 'enc-old', asaas_env: 'production', webhook_token_hash: hashToken('d'.repeat(64)), webhook_path_id: 'e'.repeat(32), asaas_webhook_id: 'wh_old' }, deposits: [{ account_id: ACC, status: 'pending' }] })
+    expect(await connect(w)).toMatchObject({ ok: false, status: 409 })
+    expect(w.calls).toContain('deleteWebhook:wh_new:new')
+    expect(w.calls).not.toContain('deleteWebhook:wh_old:old')
+    expect(w.row()).toMatchObject({ asaas_key_enc: 'enc-old', asaas_webhook_id: 'wh_old' })
+  })
+
+  it('a paid deposit of an appointment that is not finished also blocks; one of a finished appointment does not', async () => {
+    const base = { asaas_key_enc: 'enc-old', asaas_env: 'production', webhook_token_hash: hashToken('d'.repeat(64)) }
+    const open = world({ settings: base, deposits: [{ account_id: ACC, status: 'paid', event_status: 'confirmed' }] })
+    expect(await connect(open)).toMatchObject({ ok: false, status: 409 })
+    const done = world({ settings: base, deposits: [{ account_id: ACC, status: 'paid', event_status: 'completed' }, { account_id: ACC, status: 'kept' }, { account_id: ACC, status: 'refunded' }] })
+    expect(await connect(done)).toEqual({ ok: true })
   })
 
   it('another account\'s waiting deposit does not block this one', async () => {
@@ -137,7 +176,7 @@ describe('disconnectAsaas', () => {
   it('removes the notice, wipes the key and the token and turns the deposit off', async () => {
     const w = world({ settings: connected })
     expect(await disconnectAsaas(w.db, w.deps, ACC)).toEqual({ ok: true })
-    expect(w.calls).toEqual(['deleteWebhook:wh_old:old'])
+    expect(w.calls).toEqual(['rpc:change:checked', 'deleteWebhook:wh_old:old'])
     expect(w.row()).toMatchObject({ asaas_env: null, asaas_key_enc: null, webhook_token_hash: null, asaas_webhook_id: null, deposit_mode: 'none' })
   })
 

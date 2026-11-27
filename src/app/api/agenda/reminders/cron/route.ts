@@ -27,18 +27,23 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
   const db = supabaseAdmin()
+  // Reminders first (they are time-critical), then the deposit sweep with its own 20 s budget.
+  let reminders: Awaited<ReturnType<typeof runReminderDispatch>> | null = null
+  let failed = false
+  try {
+    reminders = await runReminderDispatch(db)
+  } catch (err) {
+    failed = true
+    console.error('[agenda-reminders] cron failed:', err instanceof Error ? err.message : err)
+  }
   let deposits: SweepResult | null = null
   try {
-    deposits = await sweepDeposits(db, defaultDeps())
+    deposits = await sweepDeposits(db, defaultDeps(), 50, 20_000)
   } catch (err) {
     console.error('[booking-deposits] sweep failed:', err instanceof Error ? err.message : err)
   }
-  try {
-    return NextResponse.json({ ...(await runReminderDispatch(db)), ...(deposits ?? {}) })
-  } catch (err) {
-    console.error('[agenda-reminders] cron failed:', err instanceof Error ? err.message : err)
-    return NextResponse.json({ error: 'reminder dispatch failed', ...(deposits ?? {}) }, { status: 500 })
-  }
+  if (failed) return NextResponse.json({ error: 'reminder dispatch failed', ...(deposits ?? {}) }, { status: 500 })
+  return NextResponse.json({ ...reminders, ...(deposits ?? {}) })
 }
 
 export const POST = GET

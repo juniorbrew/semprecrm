@@ -1,9 +1,9 @@
 // read-only: allowed (webhook of the company's own Asaas: money that already arrived must be recorded even when the account is read-only)
 // ============================================================
-// POST /api/agendar/pagamento/[token] — payment notices (webhook) from a COMPANY's own Asaas (migration 117).
+// POST /api/agendar/pagamento/[id] — payment notices (webhook) from a COMPANY's own Asaas (migration 117).
 //
-// Trust: the token in the path identifies the account (found by its SHA-256, compared in constant time) and
-// the `asaas-access-token` header must carry the same token. Even then the body only says WHICH charge to
+// Trust: the id in the path is only an ADDRESS (random, per account; it shows up in proxy logs). The secret is the
+// `asaas-access-token` header, compared as SHA-256 in constant time against the account's stored hash. Even then the body only says WHICH charge to
 // look at: the charge is read again from that company's Asaas and must match our deposit (id, customer,
 // value) before anything changes. Repeated deliveries are harmless (every change is a conditional update).
 //
@@ -24,12 +24,12 @@ export const dynamic = 'force-dynamic'
 
 const NO_STORE = { 'Cache-Control': 'no-store' }
 
-export async function POST(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
+export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   // Asaas delivers from a few shared addresses, so the budget is generous; it only blunts token guessing.
   const limit = checkRateLimit(`agendar:pay:ip:${rateLimitIpKey(getClientIp(request))}`, { limit: 300, windowMs: 60_000 })
   if (!limit.success) return rateLimitResponse(limit)
 
-  const { token } = await params
+  const { id } = await params
   const raw = await request.text()
   if (raw.length > 64 * 1024) return NextResponse.json({ error: 'too large' }, { status: 413, headers: NO_STORE })
   let body: unknown = null
@@ -39,7 +39,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     body = null
   }
   const out = await handlePaymentWebhook(supabaseAdmin(), defaultDeps(), {
-    urlToken: token,
+    pathId: id,
     headerToken: request.headers.get('asaas-access-token'),
     body,
   })

@@ -13,7 +13,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { decrypt, encrypt } from '@/lib/whatsapp/encryption'
 
 import { ASAAS_URLS, createTenantAsaas, TenantAsaasError, type AsaasEnv, type TenantAsaas } from './asaas'
-import { hashToken, newWebhookToken, type DepositRules } from './core'
+import { hashToken, newWebhookPathId, newWebhookToken, type DepositRules } from './core'
 import { loadSettings, type PaymentSettings } from './service'
 
 export type ConnectResult = { ok: true } | { ok: false; status: number; message: string }
@@ -40,21 +40,22 @@ export function isPlausibleKey(key: unknown): key is string {
   return typeof key === 'string' && KEY_RE.test(key)
 }
 
-/** Deposits that depend on the connected Asaas: changing or removing it would orphan them. */
-async function openDepositCount(db: SupabaseClient, accountId: string): Promise<number> {
-  const pending = await db.from('booking_deposits').select('id', { count: 'exact', head: true }).eq('account_id', accountId).eq('status', 'pending')
-  if (pending.error) throw new Error('deposit count failed')
-  const refunding = await db
-    .from('booking_deposits')
-    .select('id', { count: 'exact', head: true })
-    .eq('account_id', accountId)
-    .eq('status', 'paid')
-    .not('refund_requested_at', 'is', null)
-  if (refunding.error) throw new Error('deposit count failed')
-  return (pending.count ?? 0) + (refunding.count ?? 0)
-}
+const BUSY = 'Há sinais aguardando pagamento ou devolução, ou de atendimentos ainda não encerrados. Espere terminarem para trocar ou desconectar o Asaas.'
 
-const BUSY = 'Há sinais aguardando pagamento ou devolução. Espere terminarem para trocar ou desconectar o Asaas.'
+/**
+ * Saves the connection through booking_payments_change: the database locks the settings row and refuses (AG017)
+ * while a deposit is pending or paid for an appointment that is not finished, so the swap cannot race a charge.
+ */
+async function saveConnection(
+  db: SupabaseClient,
+  accountId: string,
+  patch: Record<string, unknown>,
+  checkOpen: boolean,
+): Promise<'ok' | 'busy' | 'error'> {
+  const res = await db.rpc('booking_payments_change', { p_account_id: accountId, p_patch: patch, p_check_open: checkOpen })
+  if (!res.error) return 'ok'
+  return res.error.code === 'AG017' ? 'busy' : 'error'
+}
 
 export async function connectAsaas(
   db: SupabaseClient,
@@ -68,8 +69,6 @@ export async function connectAsaas(
   if (!isPlausibleKey(input.key)) return { ok: false, status: 400, message: 'A chave do Asaas parece incompleta. Copie a chave inteira.' }
 
   const current = await loadSettings(db, input.accountId)
-  if (current?.asaas_key_enc && (await openDepositCount(db, input.accountId)) > 0) return { ok: false, status: 409, message: BUSY }
-
   const api = deps.api(input.env, input.key)
   try {
     await api.checkKey()
@@ -84,22 +83,15 @@ export async function connectAsaas(
     }
   }
 
-  // A new connection replaces the old notice: remove it first (best effort, with the OLD key).
-  if (current?.asaas_key_enc && current.asaas_webhook_id && current.asaas_env && (current.asaas_env === 'production' || current.asaas_env === 'sandbox')) {
-    try {
-      await deps.api(current.asaas_env, deps.decryptKey(current.asaas_key_enc)).deleteWebhook(current.asaas_webhook_id)
-    } catch {
-      // The old key may be revoked already; the new notice uses a new token, so the old one is dead either way.
-    }
-  }
-
+  // New notice FIRST, saved SECOND, old notice removed LAST: a failure in between never leaves the company without one.
   const token = newWebhookToken()
+  const pathId = newWebhookPathId()
   let webhookId: string
   try {
     webhookId = (
       await api.createWebhook({
         name: 'SempreCRM - sinal do agendamento',
-        url: `${siteUrl}/api/agendar/pagamento/${token}`,
+        url: `${siteUrl}/api/agendar/pagamento/${pathId}`,
         email: input.notifyEmail,
         authToken: token,
       })
@@ -108,19 +100,31 @@ export async function connectAsaas(
     return { ok: false, status: 502, message: 'Não foi possível criar o aviso de pagamento no Asaas. Confira se a chave tem permissão para avisos (webhooks).' }
   }
 
-  const save = await db.from('booking_payment_settings').upsert(
+  const saved = await saveConnection(
+    db,
+    input.accountId,
     {
-      account_id: input.accountId,
       asaas_env: input.env,
       asaas_key_enc: deps.encryptKey(input.key),
       webhook_token_hash: hashToken(token),
+      webhook_path_id: pathId,
       asaas_webhook_id: webhookId,
     },
-    { onConflict: 'account_id' },
+    !!current?.asaas_key_enc,
   )
-  if (save.error) {
+  if (saved !== 'ok') {
     await api.deleteWebhook(webhookId).catch(() => undefined)
-    return { ok: false, status: 500, message: 'Não foi possível salvar. Tente novamente.' }
+    return saved === 'busy'
+      ? { ok: false, status: 409, message: BUSY }
+      : { ok: false, status: 500, message: 'Não foi possível salvar. Tente novamente.' }
+  }
+
+  if (current?.asaas_key_enc && current.asaas_webhook_id && (current.asaas_env === 'production' || current.asaas_env === 'sandbox')) {
+    try {
+      await deps.api(current.asaas_env, deps.decryptKey(current.asaas_key_enc)).deleteWebhook(current.asaas_webhook_id)
+    } catch {
+      // The old key may be revoked already; the old address and secret are dead either way.
+    }
   }
   return { ok: true }
 }
@@ -128,8 +132,17 @@ export async function connectAsaas(
 export async function disconnectAsaas(db: SupabaseClient, deps: ConnectDeps, accountId: string): Promise<ConnectResult> {
   const current = await loadSettings(db, accountId)
   if (!current?.asaas_key_enc) return { ok: true }
-  if ((await openDepositCount(db, accountId)) > 0) return { ok: false, status: 409, message: BUSY }
-
+  const saved = await saveConnection(
+    db,
+    accountId,
+    { asaas_env: null, asaas_key_enc: null, webhook_token_hash: null, webhook_path_id: null, asaas_webhook_id: null, deposit_mode: 'none' },
+    true,
+  )
+  if (saved !== 'ok') {
+    return saved === 'busy'
+      ? { ok: false, status: 409, message: BUSY }
+      : { ok: false, status: 500, message: 'Não foi possível salvar. Tente novamente.' }
+  }
   if (current.asaas_webhook_id && (current.asaas_env === 'production' || current.asaas_env === 'sandbox')) {
     try {
       await deps.api(current.asaas_env, deps.decryptKey(current.asaas_key_enc)).deleteWebhook(current.asaas_webhook_id)
@@ -137,11 +150,6 @@ export async function disconnectAsaas(db: SupabaseClient, deps: ConnectDeps, acc
       // Revoked key or a notice the company already removed: the data on our side is what matters.
     }
   }
-  const res = await db
-    .from('booking_payment_settings')
-    .update({ asaas_env: null, asaas_key_enc: null, webhook_token_hash: null, asaas_webhook_id: null, deposit_mode: 'none' })
-    .eq('account_id', accountId)
-  if (res.error) return { ok: false, status: 500, message: 'Não foi possível salvar. Tente novamente.' }
   return { ok: true }
 }
 
