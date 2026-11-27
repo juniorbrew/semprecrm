@@ -319,6 +319,10 @@ BEGIN
   v_dep := COALESCE(v_dep, 0);
 
   v_sum := public.booking_cents_sum(p_items);
+  -- Desconto maior que os itens é conta inválida (vem antes do teto do atendente).
+  IF p_discount_cents > v_sum THEN
+    RAISE EXCEPTION 'booking_closing_invalid' USING ERRCODE = 'AG015';
+  END IF;
   -- Atendente dá no máximo 20% dos itens; admin e dono não têm teto.
   IF v_role = 'agent' AND p_discount_cents::bigint * 5 > v_sum THEN
     RAISE EXCEPTION 'booking_closing_discount_cap' USING ERRCODE = 'AG018';

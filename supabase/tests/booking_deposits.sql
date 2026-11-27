@@ -323,7 +323,7 @@ RESET ROLE;
 -- ================= the sweep list =================
 SELECT set_config('request.jwt.claim.sub', '', true);
 INSERT INTO booking_deposits(account_id, event_id, contact_id, asaas_payment_id, asaas_customer_id, cents, status, expires_at, paid_at, refund_requested_at)
-  SELECT acc_a, pg_temp.ev('expired'), contact_a, 'pay_expired', 'cus_a', 100, 'pending', now() - interval '1 minute', NULL, NULL FROM t
+  SELECT acc_a, pg_temp.ev('expired'), contact_a, 'pay_expired', 'cus_a', 100, 'pending', now() - interval '1 minute', NULL::timestamptz, NULL::timestamptz FROM t
   UNION ALL SELECT acc_a, pg_temp.ev('orphan'),  contact_a, 'pay_orphan',  'cus_a', 100, 'pending', now() + interval '20 minutes', NULL, NULL FROM t
   UNION ALL SELECT acc_a, pg_temp.ev('refund'),  contact_a, 'pay_refund',  'cus_a', 100, 'paid', now(), now(), NULL FROM t
   UNION ALL SELECT acc_a, pg_temp.ev('keep'),    contact_a, 'pay_keep',    'cus_a', 100, 'paid', now(), now(), NULL FROM t
