@@ -16,6 +16,7 @@ interface Info {
   closing: unknown
   can_close: boolean
   can_reopen: boolean
+  discount_limit_pct?: number | null
 }
 
 const info = (over: Partial<Info> = {}): Info => ({
