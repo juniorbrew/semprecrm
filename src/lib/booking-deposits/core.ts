@@ -185,10 +185,4 @@ export function digitsOnly(input: unknown): string {
   return typeof input === 'string' ? input.replace(/\D/g, '') : ''
 }
 
-/** "R$ 1.234,56" without Intl (pt-BR texts built on the server). */
-export function brl(cents: number): string {
-  const sign = cents < 0 ? '-' : ''
-  const abs = Math.abs(Math.round(cents))
-  const reais = Math.floor(abs / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
-  return `${sign}R$ ${reais},${String(abs % 100).padStart(2, '0')}`
-}
+export { brl } from './money'

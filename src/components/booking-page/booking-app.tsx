@@ -16,7 +16,10 @@ import type { Slot } from '@/lib/agenda/types'
 import type { MyAppointment, PublicPage, PublicService, SessionInfo } from '@/lib/booking-page/server'
 import { INSTALL_PROMPT_EVENT, INSTALL_PROMPT_KEY } from '@/lib/pwa/install-prompt'
 
-type Step = 'service' | 'professional' | 'time' | 'confirm' | 'details' | 'resume' | 'done'
+import { api } from './client-api'
+import { CpfStep, PixPay, type PixDeposit } from './deposit-pay'
+
+type Step = 'service' | 'professional' | 'time' | 'confirm' | 'details' | 'deposit' | 'pay' | 'resume' | 'done'
 
 /** What the customer picked, kept across the trip to Google and back. */
 interface Pending {
@@ -26,29 +29,6 @@ interface Pending {
 }
 
 const pendingKey = (slug: string) => `agendar:${slug}`
-
-interface ApiError {
-  error?: string
-  signed_out?: boolean
-  alternatives?: Slot[]
-  reason?: string
-}
-
-/** Never throws: no connection comes back as status 0 (common on phones). */
-async function api<T>(slug: string, path: string, init?: RequestInit): Promise<{ ok: boolean; status: number; data: T & ApiError }> {
-  let res: Response
-  try {
-    res = await fetch(`/api/agendar/${slug}${path}`, {
-      ...init,
-      headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
-      cache: 'no-store',
-    })
-  } catch {
-    return { ok: false, status: 0, data: { error: 'Sem conexão. Verifique a internet e tente novamente.' } as T & ApiError }
-  }
-  const data = (await res.json().catch(() => ({ error: 'Não foi possível concluir. Tente novamente.' }))) as T & ApiError
-  return { ok: res.ok, status: res.status, data }
-}
 
 function fmtDay(date: string): string {
   const d = new Date(`${date}T12:00:00Z`)
@@ -185,7 +165,11 @@ function BookFlow({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [alternatives, setAlternatives] = useState<Slot[]>([])
-  const [booked, setBooked] = useState<{ starts_at: string } | null>(null)
+  const [booked, setBooked] = useState<{ starts_at: string; id: string | null } | null>(null)
+  // Deposit (sinal): the typed details wait while the CPF is asked; the Pix is shown until it is paid.
+  const [draftDetails, setDraftDetails] = useState<{ nome: string; celular: string; aceite: boolean } | null>(null)
+  const [pix, setPix] = useState<PixDeposit | null>(null)
+  const [paidCents, setPaidCents] = useState<number | null>(null)
   // One key per chosen slot: a retry of the same slot (lost answer, double tap) is the same booking.
   const keyRef = useRef<{ startsAt: string; key: string } | null>(null)
   const inFlight = useRef(false)
@@ -196,16 +180,16 @@ function BookFlow({
   )
 
   const book = useCallback(
-    async (chosen: Slot, details?: { nome: string; celular: string; aceite: boolean }) => {
+    async (chosen: Slot, details?: { nome: string; celular: string; aceite: boolean }, cpf?: string) => {
       if (!service || inFlight.current) return
       if (keyRef.current?.startsAt !== chosen.starts_at) keyRef.current = { startsAt: chosen.starts_at, key: crypto.randomUUID() }
       inFlight.current = true
       setBusy(true)
       setError(null)
       setAlternatives([])
-      const r = await api<{ ok: boolean; starts_at: string }>(page.slug, '/agendar', {
+      const r = await api<{ ok: boolean; starts_at: string; id: string; deposit: PixDeposit | null }>(page.slug, '/agendar', {
         method: 'POST',
-        body: JSON.stringify({ servico: service.id, profissional: resourceId, inicio: chosen.starts_at, chave: keyRef.current.key, ...details }),
+        body: JSON.stringify({ servico: service.id, profissional: resourceId, inicio: chosen.starts_at, chave: keyRef.current.key, ...details, ...(cpf ? { cpf } : {}) }),
       })
       inFlight.current = false
       setBusy(false)
@@ -216,7 +200,13 @@ function BookFlow({
           // nothing saved
         }
         if (details && session) onSignedIn({ ...session, needs_phone: false })
-        setBooked({ starts_at: r.data.starts_at })
+        setBooked({ starts_at: r.data.starts_at, id: r.data.id ?? null })
+        if (r.data.deposit?.status === 'pending' && r.data.id) {
+          setPix(r.data.deposit)
+          setStep('pay')
+          return
+        }
+        setPaidCents(r.data.deposit?.status === 'paid' ? r.data.deposit.cents : null)
         setStep('done')
         return
       }
@@ -242,12 +232,15 @@ function BookFlow({
     [onSignedIn, page.slug, resourceId, service, session],
   )
 
+  const needsDeposit = (service?.deposit_cents ?? 0) > 0
+
   const pickSlot = (s: Slot) => {
     setSlot(s)
     setError(null)
     setAlternatives([])
     if (!session) setStep('confirm')
     else if (session.needs_phone) setStep('details')
+    else if (needsDeposit) setStep('deposit')
     else void book(s)
   }
 
@@ -266,7 +259,7 @@ function BookFlow({
   const back = () => {
     setError(null)
     setAlternatives([])
-    setStep(view === 'confirm' || view === 'details' || view === 'review' ? 'time' : step === 'time' ? (pros.length > 1 ? 'professional' : 'service') : 'service')
+    setStep(view === 'confirm' || view === 'details' || view === 'review' || view === 'deposit' ? 'time' : step === 'time' ? (pros.length > 1 ? 'professional' : 'service') : 'service')
   }
 
   // 'resume' becomes a real step once we know who is signed in.
@@ -293,6 +286,11 @@ function BookFlow({
         <p className="text-muted-foreground text-sm">
           {service.name} — <span className="text-foreground font-medium">{fmtWhen(booked.starts_at, page.timezone)}</span>
         </p>
+        {paidCents != null && (
+          <p className="text-sm">
+            Sinal de <span className="font-medium">{formatPrice(paidCents, 'pt-BR')}</span> pago. Confirmado!
+          </p>
+        )}
         <p className="text-muted-foreground text-sm">Você vai receber um lembrete no WhatsApp antes do horário.</p>
         <div className="mt-2 flex w-full flex-col gap-2">
           <Button onClick={onSeeMine}>Ver meus horários</Button>
@@ -303,6 +301,9 @@ function BookFlow({
               setService(null)
               setSlot(null)
               setBooked(null)
+              setPix(null)
+              setPaidCents(null)
+              setDraftDetails(null)
             }}
           >
             Marcar outro horário
@@ -321,7 +322,7 @@ function BookFlow({
             : 'O agendamento online está indisponível no momento.'}
         </p>
       )}
-      {view !== 'service' && view !== 'loading' && (
+      {view !== 'service' && view !== 'loading' && view !== 'pay' && (
         <button type="button" onClick={back} className="text-muted-foreground flex w-fit items-center gap-1 text-sm">
           <ArrowLeft className="size-4" aria-hidden /> Voltar
         </button>
@@ -436,8 +437,8 @@ function BookFlow({
               {error}
             </p>
           )}
-          <Button size="lg" disabled={busy} onClick={() => void book(slot)}>
-            {busy && <Loader2 className="size-4 animate-spin" aria-hidden />} Confirmar agendamento
+          <Button size="lg" disabled={busy} onClick={() => (needsDeposit ? setStep('deposit') : void book(slot))}>
+            {busy && <Loader2 className="size-4 animate-spin" aria-hidden />} {needsDeposit ? 'Continuar' : 'Confirmar agendamento'}
           </Button>
         </div>
       )}
@@ -451,6 +452,8 @@ function BookFlow({
             onSignedIn(info)
             if (info.needs_phone) {
               setStep('details')
+            } else if (needsDeposit) {
+              setStep('deposit')
             } else {
               setStep('time')
               void book(slot)
@@ -467,8 +470,43 @@ function BookFlow({
           busy={busy}
           error={error}
           onSubmit={(d) => {
+            if (needsDeposit) {
+              setDraftDetails(d)
+              setStep('deposit')
+              return
+            }
             setStep('details')
             void book(slot, d)
+          }}
+        />
+      )}
+
+      {view === 'deposit' && service && slot && (
+        <CpfStep
+          summary={`${service.name} — ${fmtWhen(slot.starts_at, page.timezone)}`}
+          cents={service.deposit_cents}
+          holdMinutes={page.deposit_hold_minutes}
+          busy={busy}
+          error={error}
+          onSubmit={(cpf) => void book(slot, draftDetails ?? undefined, cpf)}
+        />
+      )}
+
+      {view === 'pay' && service && booked?.id && (
+        <PixPay
+          slug={page.slug}
+          appointmentId={booked.id}
+          initial={pix}
+          onPaid={(d) => {
+            setPaidCents(d.cents)
+            setStep('done')
+          }}
+          onGone={() => {
+            keyRef.current = null
+            setBooked(null)
+            setPix(null)
+            setError('O tempo para pagar o sinal acabou e o horário foi liberado. Escolha o horário de novo.')
+            setStep('time')
           }}
         />
       )}
@@ -973,6 +1011,9 @@ function Mine({ page, signedIn, onSignedOut, onBook }: { page: PublicPage; signe
   const [confirmCancel, setConfirmCancel] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [alternatives, setAlternatives] = useState<Slot[]>([])
+  // Deposit: the appointment whose Pix is open, and what the last cancel did with the deposit.
+  const [paying, setPaying] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
 
   const [version, setVersion] = useState(0)
   const load = useCallback(() => setVersion((v) => v + 1), [])
@@ -1005,7 +1046,7 @@ function Mine({ page, signedIn, onSignedOut, onBook }: { page: PublicPage; signe
   const act = async (id: string, body: object) => {
     setBusy(true)
     setError(null)
-    const r = await api<{ ok: boolean }>(page.slug, `/meus/${id}`, { method: 'POST', body: JSON.stringify(body) })
+    const r = await api<{ ok: boolean; deposit?: string }>(page.slug, `/meus/${id}`, { method: 'POST', body: JSON.stringify(body) })
     setBusy(false)
     if (r.data.signed_out) return onSignedOut()
     if (!r.ok) {
@@ -1016,8 +1057,39 @@ function Mine({ page, signedIn, onSignedOut, onBook }: { page: PublicPage; signe
     setAlternatives([])
     setMoving(null)
     setConfirmCancel(null)
+    if ('acao' in body && body.acao === 'cancelar') {
+      setNotice(
+        r.data.deposit === 'refunded'
+          ? 'Horário cancelado. O sinal será devolvido no Pix.'
+          : r.data.deposit === 'kept'
+            ? 'Horário cancelado. O sinal não é devolvido, como avisado.'
+            : 'Horário cancelado.',
+      )
+    }
     load()
     return true
+  }
+
+  const payingFor = paying ? items?.find((a) => a.id === paying) : null
+  if (payingFor) {
+    return (
+      <PixPay
+        slug={page.slug}
+        appointmentId={payingFor.id}
+        initial={null}
+        onBack={() => setPaying(null)}
+        onPaid={() => {
+          setPaying(null)
+          setNotice('Sinal pago. Seu horário está confirmado!')
+          load()
+        }}
+        onGone={() => {
+          setPaying(null)
+          setNotice('O tempo para pagar o sinal acabou e o horário foi liberado.')
+          load()
+        }}
+      />
+    )
   }
 
   if (moving) {
@@ -1062,6 +1134,11 @@ function Mine({ page, signedIn, onSignedOut, onBook }: { page: PublicPage; signe
 
   return (
     <section className="flex flex-col gap-3">
+      {notice && (
+        <p role="status" className="bg-muted rounded-xl p-3 text-sm">
+          {notice}
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-destructive text-sm">
           {error}
@@ -1086,15 +1163,37 @@ function Mine({ page, signedIn, onSignedOut, onBook }: { page: PublicPage; signe
               <p className="text-sm first-letter:uppercase">{fmtWhen(a.starts_at, page.timezone)}</p>
               {a.professional && <p className="text-muted-foreground text-sm">com {a.professional}</p>}
               {a.status === 'confirmed' && <p className="text-primary mt-1 text-xs font-medium">Confirmado</p>}
+              {a.deposit?.status === 'paid' && (
+                <p className="text-muted-foreground mt-1 text-xs">Sinal de {formatPrice(a.deposit.cents, 'pt-BR')} pago</p>
+              )}
+              {a.deposit?.status === 'pending' && (
+                <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-300">
+                  Aguardando o sinal de {formatPrice(a.deposit.cents, 'pt-BR')}
+                </p>
+              )}
             </div>
+            {a.deposit?.status === 'pending' && confirmCancel !== a.id && (
+              <Button size="sm" onClick={() => setPaying(a.id)}>
+                Pagar o sinal
+              </Button>
+            )}
             {confirmCancel === a.id ? (
-              <div className="flex gap-2">
-                <Button variant="destructive" size="sm" disabled={busy} onClick={() => void act(a.id, { acao: 'cancelar' })}>
-                  Sim, cancelar
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => setConfirmCancel(null)}>
-                  Manter
-                </Button>
+              <div className="flex flex-col gap-2">
+                {a.deposit?.status === 'paid' && (
+                  <p role="alert" className="bg-muted rounded-lg p-2 text-sm">
+                    {a.deposit_refundable
+                      ? `O sinal de ${formatPrice(a.deposit.cents, 'pt-BR')} será devolvido no Pix.`
+                      : `Atenção: faltam menos de ${page.rules.change_limit_hours} h para o horário. O sinal de ${formatPrice(a.deposit.cents, 'pt-BR')} não será devolvido.`}
+                  </p>
+                )}
+                <div className="flex gap-2">
+                  <Button variant="destructive" size="sm" disabled={busy} onClick={() => void act(a.id, { acao: 'cancelar' })}>
+                    Sim, cancelar
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => setConfirmCancel(null)}>
+                    Manter
+                  </Button>
+                </div>
               </div>
             ) : a.can_cancel || a.can_reschedule ? (
               <div className="flex gap-2">
