@@ -18,6 +18,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useLanguage } from '@/hooks/use-language';
 import { useReadOnly } from '@/hooks/use-read-only';
 
+import { BookingPaymentsSettings } from './booking-payments-settings';
 import { SettingsGroup } from './settings-group';
 import { SettingsPanelHead } from './settings-panel-head';
 
@@ -355,6 +356,10 @@ export function BookingPageSettings() {
       <Button onClick={() => void save()} disabled={disabled}>
         {saving && <Loader2 className="size-4 animate-spin" aria-hidden />} {t('Save')}
       </Button>
+
+      <div className="mt-10 border-t border-border pt-8">
+        <BookingPaymentsSettings />
+      </div>
     </div>
   );
 }
