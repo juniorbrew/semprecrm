@@ -368,7 +368,9 @@ GRANT EXECUTE ON FUNCTION public.booking_reopen_closing(uuid, uuid, uuid) TO ser
 --   orphan         sinal pendente de um agendamento que já não está aberto (cancelado...)
 --   refund         sinal pago de agendamento cancelado, ainda sem estorno pedido
 --   keep           sinal pago de agendamento em que o cliente faltou: a empresa fica
---   refund_check   estorno pedido há mais de 1 min e ainda não confirmado
+--   refund_check   estorno pedido há mais de 1 min (e menos de 7 dias) e ainda não confirmado
+-- Ordem: o que foi mexido há mais tempo primeiro; a varredura "toca" (updated_at) a linha que falhou,
+-- para uma chave revogada não segurar a fila na frente das outras.
 -- Só olha agendamentos mexidos nos últimos 30 dias, para não varrer o histórico todo.
 CREATE OR REPLACE FUNCTION public.booking_deposits_to_settle(p_limit INTEGER DEFAULT 50)
 RETURNS TABLE (id UUID, account_id UUID, event_id UUID, reason TEXT)
@@ -377,13 +379,14 @@ SET search_path = public, pg_temp
 AS $$
   SELECT s.id, s.account_id, s.event_id, s.reason
     FROM (
-      SELECT d.id, d.account_id, d.event_id, d.created_at,
+      SELECT d.id, d.account_id, d.event_id, d.updated_at,
         CASE
           WHEN d.status = 'pending' AND d.expires_at <= now() THEN 'expired'
           WHEN d.status = 'pending' AND e.status NOT IN ('scheduled', 'confirmed') THEN 'orphan'
           WHEN d.status = 'paid' AND d.refund_requested_at IS NULL AND e.status = 'cancelled' THEN 'refund'
           WHEN d.status = 'paid' AND d.refund_requested_at IS NULL AND e.status = 'no_show' THEN 'keep'
-          WHEN d.status = 'paid' AND d.refund_requested_at IS NOT NULL AND d.refund_requested_at <= now() - interval '1 minute' THEN 'refund_check'
+          WHEN d.status = 'paid' AND d.refund_requested_at IS NOT NULL AND d.refund_requested_at <= now() - interval '1 minute'
+                                          AND d.refund_requested_at > now() - interval '7 days' THEN 'refund_check'
         END AS reason
         FROM public.booking_deposits d
         JOIN public.calendar_events e ON e.id = d.event_id
@@ -392,7 +395,7 @@ AS $$
           OR (d.status = 'paid' AND e.status IN ('cancelled', 'no_show') AND e.updated_at > now() - interval '30 days')
     ) s
    WHERE s.reason IS NOT NULL
-   ORDER BY s.created_at
+   ORDER BY s.updated_at
    LIMIT GREATEST(1, LEAST(p_limit, 200))
 $$;
 ALTER FUNCTION public.booking_deposits_to_settle(integer) OWNER TO postgres;
