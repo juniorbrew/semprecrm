@@ -139,6 +139,7 @@ export function makeWorld(over: { settings?: Partial<PaymentSettings>; eventStat
       else if (d.status === 'pending' && !['scheduled', 'confirmed'].includes(ev.status as string)) reason = 'orphan'
       else if (d.status === 'paid' && !requested && ev.status === 'cancelled') reason = 'refund'
       else if (d.status === 'paid' && !requested && ev.status === 'no_show') reason = 'keep'
+      else if (d.status === 'paid' && !requested && ev.status === 'scheduled') reason = 'confirm'
       else if (d.status === 'paid' && requested && requested <= clock.now.getTime() - 60_000) reason = 'refund_check'
       if (reason) out.push({ id: d.id as string, account_id: d.account_id as string, event_id: d.event_id as string, reason })
     }

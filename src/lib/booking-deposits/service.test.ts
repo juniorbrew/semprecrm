@@ -457,6 +457,49 @@ describe('timeline: the company cancels', () => {
   })
 })
 
+describe('failures between the money and the agenda', () => {
+  it('paid, but confirming the appointment failed: the retry of the same notice confirms it', async () => {
+    const w = makeWorld()
+    seedPending(w)
+    w.asaas.payments.get('pay_1')!.status = 'RECEIVED'
+    const original = w.deps.setStatus
+    w.deps.setStatus = async () => {
+      throw new Error('agenda down')
+    }
+    expect((await hook(w)).status).toBe(500) // Asaas will deliver it again
+    expect(w.deposit()!.status).toBe('paid')
+    expect(w.event().status).toBe('scheduled')
+    w.deps.setStatus = original
+    expect(await hook(w)).toEqual({ status: 200, body: { ok: true, action: 'none' } })
+    expect(w.event().status).toBe('confirmed')
+    expect(w.statusCalls).toEqual([`${EVENT}:confirmed`])
+  })
+
+  it('paid and never confirmed (nobody retried): the sweep confirms it', async () => {
+    const w = makeWorld()
+    seedPending(w, { status: 'paid', paid_at: NOW.toISOString() })
+    expect(await sweepDeposits(w.db, w.deps)).toMatchObject({ deposits_paid: 1, deposit_errors: 0 })
+    expect(w.event().status).toBe('confirmed')
+  })
+
+  it('expired, but freeing the slot failed: the deposit stays pending so the next sweep frees it', async () => {
+    const w = makeWorld()
+    seedPending(w)
+    minutes(w, 31)
+    const original = w.deps.setStatus
+    w.deps.setStatus = async () => {
+      throw new Error('agenda down')
+    }
+    expect(await sweepDeposits(w.db, w.deps)).toMatchObject({ expired: 0, deposit_errors: 1 })
+    expect(w.deposit()!.status).toBe('pending')
+    expect(w.event().status).toBe('scheduled')
+    w.deps.setStatus = original
+    expect(await sweepDeposits(w.db, w.deps)).toMatchObject({ expired: 1, deposit_errors: 0 })
+    expect(w.deposit()!.status).toBe('expired')
+    expect(w.event().status).toBe('cancelled')
+  })
+})
+
 describe('tenant isolation', () => {
   it('settleOnCancel only sees the account it is given', async () => {
     const w = makeWorld()

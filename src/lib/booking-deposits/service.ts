@@ -212,6 +212,14 @@ export async function markPaid(db: SupabaseClient, deps: DepositDeps, dep: Depos
   return true
 }
 
+/** A paid deposit holds a confirmed appointment; confirms one that is still 'scheduled'. */
+async function confirmIfScheduled(db: SupabaseClient, deps: DepositDeps, dep: DepositRow): Promise<boolean> {
+  const ev = await deps.event(db, dep.account_id, dep.event_id)
+  if (ev?.status !== 'scheduled') return false
+  await deps.setStatus(db, dep.account_id, dep.event_id, 'confirmed')
+  return true
+}
+
 async function markRefunded(db: SupabaseClient, deps: DepositDeps, dep: DepositRow): Promise<boolean> {
   return changeStatus(db, dep.id, ['paid'], { status: 'refunded', refunded_at: deps.now().toISOString() })
 }
@@ -288,6 +296,8 @@ export async function reconcileDeposit(db: SupabaseClient, deps: DepositDeps, de
       return 'mismatch'
     case 'paid':
       if (dep.status === 'pending' || dep.status === 'expired') return (await markPaid(db, deps, dep)) ? 'paid' : 'none'
+      // Already paid: make sure the appointment got confirmed (a failure after marking it paid is repaired here).
+      if (dep.status === 'paid' && !dep.refund_requested_at) await confirmIfScheduled(db, deps, dep)
       return 'none'
     case 'refunded':
       if (dep.status === 'paid') return (await markRefunded(db, deps, dep)) ? 'refunded' : 'none'
@@ -303,7 +313,13 @@ export async function reconcileDeposit(db: SupabaseClient, deps: DepositDeps, de
  * Pending deposit that will not be paid: delete the charge, then mark it expired. A payment that landed
  * in the meantime wins (Asaas refuses to delete a paid charge, and we read again before giving up).
  */
-export async function voidDeposit(db: SupabaseClient, deps: DepositDeps, dep: DepositRow): Promise<'voided' | 'paid' | 'skipped'> {
+export async function voidDeposit(
+  db: SupabaseClient,
+  deps: DepositDeps,
+  dep: DepositRow,
+  /** Runs after the charge is gone and BEFORE the row is marked expired, so a failure here is retried by the next sweep. */
+  beforeMark?: () => Promise<void>,
+): Promise<'voided' | 'paid' | 'skipped'> {
   const api = deps.client(await settingsFor(db, dep.account_id))
   const before = await readVerdict(api, dep)
   if (before.kind === 'mismatch') {
@@ -318,15 +334,19 @@ export async function voidDeposit(db: SupabaseClient, deps: DepositDeps, dep: De
     if (after?.kind === 'paid') return (await markPaid(db, deps, dep)) ? 'paid' : 'skipped'
     throw err
   }
+  if (beforeMark) await beforeMark()
   return (await changeStatus(db, dep.id, ['pending'], { status: 'expired' })) ? 'voided' : 'skipped'
 }
 
 /** The hold ran out: void the deposit and free the slot. */
 export async function expireDeposit(db: SupabaseClient, deps: DepositDeps, dep: DepositRow): Promise<'expired' | 'paid' | 'skipped'> {
-  const r = await voidDeposit(db, deps, dep)
+  // The slot is freed BEFORE the deposit is marked expired: if freeing it fails, the deposit stays pending
+  // and the next sweep tries again (an expired deposit of a still-scheduled appointment would never be looked at).
+  const r = await voidDeposit(db, deps, dep, async () => {
+    const ev = await deps.event(db, dep.account_id, dep.event_id)
+    if (ev?.status === 'scheduled') await deps.setStatus(db, dep.account_id, dep.event_id, 'cancelled')
+  })
   if (r !== 'voided') return r === 'paid' ? 'paid' : 'skipped'
-  const ev = await deps.event(db, dep.account_id, dep.event_id)
-  if (ev?.status === 'scheduled') await deps.setStatus(db, dep.account_id, dep.event_id, 'cancelled')
   return 'expired'
 }
 
@@ -498,6 +518,8 @@ export async function sweepDeposits(db: SupabaseClient, deps: DepositDeps, limit
         if (r === 'refunded') out.refunded += 1
       } else if (item.reason === 'keep') {
         if (await keepDeposit(db, dep)) out.kept += 1
+      } else if (item.reason === 'confirm') {
+        if (await confirmIfScheduled(db, deps, dep)) out.deposits_paid += 1
       } else if (item.reason === 'refund_check') {
         if ((await reconcileDeposit(db, deps, dep)) === 'refunded') out.refunded += 1
         else await touch(db, dep.id)

@@ -68,7 +68,8 @@ CREATE TEMP TABLE ev AS
 SELECT l.label, (agenda_book_appointment(t.acc_a, t.svc_a, t.res_a, t.contact_a, l.ts::timestamptz)).id AS id
   FROM t, (VALUES ('close',   '2030-01-07 12:00+00'), ('pending', '2030-01-07 14:00+00'), ('paid', '2030-01-07 16:00+00'),
                   ('refund',  '2030-01-07 18:00+00'), ('keep',    '2030-01-07 20:00+00'), ('expired', '2030-01-08 12:00+00'),
-                  ('orphan',  '2030-01-08 14:00+00'), ('refcheck','2030-01-08 16:00+00'), ('full',    '2030-01-08 18:00+00')) AS l(label, ts)
+                  ('orphan',  '2030-01-08 14:00+00'), ('refcheck','2030-01-08 16:00+00'), ('full',    '2030-01-08 18:00+00'),
+                  ('late',    '2030-01-09 12:00+00')) AS l(label, ts)
 UNION ALL
 SELECT 'b', (agenda_book_appointment(t.acc_b, t.svc_b, t.res_b, t.contact_b, '2030-01-07 12:00+00')).id FROM t;
 GRANT SELECT ON ev TO anon, authenticated, service_role;
@@ -280,18 +281,20 @@ INSERT INTO booking_deposits(account_id, event_id, contact_id, asaas_payment_id,
   UNION ALL SELECT acc_a, pg_temp.ev('orphan'),  contact_a, 'pay_orphan',  'cus_a', 100, 'pending', now() + interval '20 minutes', NULL, NULL FROM t
   UNION ALL SELECT acc_a, pg_temp.ev('refund'),  contact_a, 'pay_refund',  'cus_a', 100, 'paid', now(), now(), NULL FROM t
   UNION ALL SELECT acc_a, pg_temp.ev('keep'),    contact_a, 'pay_keep',    'cus_a', 100, 'paid', now(), now(), NULL FROM t
-  UNION ALL SELECT acc_a, pg_temp.ev('refcheck'),contact_a, 'pay_refcheck','cus_a', 100, 'paid', now(), now(), now() - interval '5 minutes' FROM t;
+  UNION ALL SELECT acc_a, pg_temp.ev('refcheck'),contact_a, 'pay_refcheck','cus_a', 100, 'paid', now(), now(), now() - interval '5 minutes' FROM t
+  UNION ALL SELECT acc_a, pg_temp.ev('late'),    contact_a, 'pay_late',    'cus_a', 100, 'paid', now(), now(), NULL FROM t;
 SELECT agenda_set_appointment_status((SELECT acc_a FROM t), pg_temp.ev('refund'), 'cancelled');
 SELECT agenda_set_appointment_status((SELECT acc_a FROM t), pg_temp.ev('keep'), 'no_show');
 SET LOCAL ROLE service_role;
 CREATE TEMP TABLE sweep AS SELECT * FROM booking_deposits_to_settle(50);
 RESET ROLE;
-SELECT pg_temp.assert_eq((SELECT count(*) FROM sweep), 5, 'five deposits need work (the pending one with time left, the closed and the refunded-and-done are not listed)');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM sweep), 6, 'six deposits need work (the pending one with time left, the closed and the refunded-and-done are not listed)');
 SELECT pg_temp.assert_true((SELECT reason = 'expired' FROM sweep WHERE event_id = pg_temp.ev('expired')), 'time ran out');
 SELECT pg_temp.assert_true((SELECT reason = 'orphan' FROM sweep WHERE event_id = pg_temp.ev('orphan')), 'pending deposit of a cancelled appointment');
 SELECT pg_temp.assert_true((SELECT reason = 'refund' FROM sweep WHERE event_id = pg_temp.ev('refund')), 'paid deposit of a cancelled appointment');
 SELECT pg_temp.assert_true((SELECT reason = 'keep' FROM sweep WHERE event_id = pg_temp.ev('keep')), 'paid deposit of a no-show: the company keeps it');
 SELECT pg_temp.assert_true((SELECT reason = 'refund_check' FROM sweep WHERE event_id = pg_temp.ev('refcheck')), 'refund asked more than a minute ago');
+SELECT pg_temp.assert_true((SELECT reason = 'confirm' FROM sweep WHERE event_id = pg_temp.ev('late')), 'paid deposit whose appointment was never confirmed');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM sweep WHERE event_id IN (pg_temp.ev('pending'), pg_temp.ev('paid'))), 0, 'a pending deposit with time left and a paid one of a closed appointment are left alone');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM booking_deposits_to_settle(2)), 2, 'the limit is honoured');
 

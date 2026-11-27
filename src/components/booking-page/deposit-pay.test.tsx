@@ -81,7 +81,7 @@ describe('PixPay', () => {
   })
 
   const stubFetch = (...answers: { status?: number; body: unknown }[]) => {
-    const f = vi.fn(async () => {
+    const f = vi.fn(async (..._args: [string, RequestInit?]) => {
       const a = answers.length > 1 ? answers.shift()! : answers[0]
       return new Response(JSON.stringify(a.body), { status: a.status ?? 200 })
     })

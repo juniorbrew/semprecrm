@@ -368,6 +368,7 @@ GRANT EXECUTE ON FUNCTION public.booking_reopen_closing(uuid, uuid, uuid) TO ser
 --   orphan         sinal pendente de um agendamento que já não está aberto (cancelado...)
 --   refund         sinal pago de agendamento cancelado, ainda sem estorno pedido
 --   keep           sinal pago de agendamento em que o cliente faltou: a empresa fica
+--   confirm        sinal pago (nos últimos 7 dias) de agendamento que ficou 'scheduled': confirmar de novo
 --   refund_check   estorno pedido há mais de 1 min (e menos de 7 dias) e ainda não confirmado
 -- Ordem: o que foi mexido há mais tempo primeiro; a varredura "toca" (updated_at) a linha que falhou,
 -- para uma chave revogada não segurar a fila na frente das outras.
@@ -385,6 +386,7 @@ AS $$
           WHEN d.status = 'pending' AND e.status NOT IN ('scheduled', 'confirmed') THEN 'orphan'
           WHEN d.status = 'paid' AND d.refund_requested_at IS NULL AND e.status = 'cancelled' THEN 'refund'
           WHEN d.status = 'paid' AND d.refund_requested_at IS NULL AND e.status = 'no_show' THEN 'keep'
+          WHEN d.status = 'paid' AND d.refund_requested_at IS NULL AND e.status = 'scheduled' AND d.paid_at > now() - interval '7 days' THEN 'confirm'
           WHEN d.status = 'paid' AND d.refund_requested_at IS NOT NULL AND d.refund_requested_at <= now() - interval '1 minute'
                                           AND d.refund_requested_at > now() - interval '7 days' THEN 'refund_check'
         END AS reason
@@ -393,6 +395,7 @@ AS $$
        WHERE d.status = 'pending'
           OR (d.status = 'paid' AND d.refund_requested_at IS NOT NULL)
           OR (d.status = 'paid' AND e.status IN ('cancelled', 'no_show') AND e.updated_at > now() - interval '30 days')
+          OR (d.status = 'paid' AND e.status = 'scheduled' AND d.paid_at > now() - interval '7 days')
     ) s
    WHERE s.reason IS NOT NULL
    ORDER BY s.updated_at
