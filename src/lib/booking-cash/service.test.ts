@@ -66,6 +66,6 @@ describe('calls to the database functions', () => {
   it('a read-only account is a 402', async () => {
     const w = world(() => ({ data: null, error: { code: '42501', message: 'read_only_account: x' } }))
     const err = await closeCashDay(w.db, { accountId: ACC, actorId: USER, day: '2030-01-01', openingCents: 0, countedCents: 0, note: null }).catch((e) => e)
-    expect(err.status).toBe(402)
+    expect((err as CashError).status).toBe(402)
   })
 })

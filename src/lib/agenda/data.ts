@@ -81,7 +81,7 @@ export async function loadConfig(
     loadTimezone(db, accountId),
     db.from('agenda_services').select('*').eq('account_id', accountId).order('sort_order').order('name'),
     db.from('agenda_resources').select('*').eq('account_id', accountId).order('sort_order').order('name'),
-    db.from('agenda_resource_services').select(options.withCommission ? 'resource_id, service_id, commission_percent' : 'resource_id, service_id').eq('account_id', accountId),
+    db.from('agenda_resource_services').select((options.withCommission ? 'resource_id, service_id, commission_percent' : 'resource_id, service_id') as string).eq('account_id', accountId),
     db.from('agenda_working_hours').select('*').eq('account_id', accountId),
     fetchAll<DayException>(() => {
       let q = db.from('agenda_exceptions').select('*').eq('account_id', accountId).gte('on_date', from);
@@ -106,7 +106,7 @@ export async function loadConfig(
       void _hidden;
       return rest;
     }),
-    resource_services: check<AgendaResourceService[]>(links),
+    resource_services: check<AgendaResourceService[]>(links as unknown as Parameters<typeof check<AgendaResourceService[]>>[0]),
     working_hours: check<WorkingInterval[]>(hours),
     exceptions,
   };
