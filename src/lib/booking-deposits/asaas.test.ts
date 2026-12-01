@@ -69,7 +69,19 @@ describe('createTenantAsaas', () => {
 
   it('reads a deleted charge as 200 with deleted: true, whatever the status says', async () => {
     const { api } = client([{ body: { id: 'pay_1', customer: 'cus_1', value: 24, status: 'PENDING', deleted: true } }])
-    expect(await api.getPayment('pay_1')).toEqual({ id: 'pay_1', customer: 'cus_1', value: 24, status: 'PENDING', deleted: true })
+    expect(await api.getPayment('pay_1')).toEqual({ id: 'pay_1', customer: 'cus_1', value: 24, status: 'PENDING', deleted: true, refundInProgress: false })
+  })
+
+  it('sees a refund still in progress in the refunds list (finished or cancelled ones do not count)', async () => {
+    const base = { id: 'pay_1', customer: 'cus_1', value: 24, status: 'RECEIVED' }
+    const { api } = client([
+      { body: { ...base, refunds: [{ status: 'AWAITING_CRITICAL_ACTION_AUTHORIZATION', value: 24 }] } },
+      { body: { ...base, refunds: [{ status: 'CANCELLED', value: 24 }] } },
+      { body: { ...base, refunds: null } },
+    ])
+    expect((await api.getPayment('pay_1'))?.refundInProgress).toBe(true)
+    expect((await api.getPayment('pay_1'))?.refundInProgress).toBe(false)
+    expect((await api.getPayment('pay_1'))?.refundInProgress).toBe(false)
   })
 
   it('answers null for a 404 charge and keeps real errors as errors', async () => {

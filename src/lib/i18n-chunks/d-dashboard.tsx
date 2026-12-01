@@ -404,7 +404,7 @@ registerDict({
   "overdue tasks": "atrasadas",
   "paid": "pago",
   "production": "produção",
-  "refund not completed — return it manually": "Estorno não concluído — devolva manualmente",
+  "refund not completed — return it manually": "Estorno não concluído — confira no Asaas se ele aguarda sua autorização; se não houver pedido lá, devolva manualmente",
   "refunded": "devolvido",
   "send messages": "enviar mensagens",
   "short by": "faltam",

@@ -82,6 +82,8 @@ export interface AsaasPaymentView {
   value: number
   status: string
   deleted?: boolean
+  /** A refund in the charge's refunds list not finished or cancelled yet (e.g. waiting for the company to authorize it). */
+  refundInProgress?: boolean
 }
 
 /** Pix is RECEIVED; CONFIRMED is the card name for it. RECEIVED_IN_CASH is the company marking it by hand: not our Pix. */
@@ -113,7 +115,8 @@ export function decidePayment(dep: DepositIdentity, payment: AsaasPaymentView | 
   if (payment.customer !== dep.asaas_customer_id) return { kind: 'mismatch', field: 'customer' }
   if (typeof payment.value !== 'number' || Math.round(payment.value * 100) !== dep.cents) return { kind: 'mismatch', field: 'value' }
   if (payment.deleted) return { kind: 'gone' }
-  if (PAID_STATUSES.has(payment.status)) return { kind: 'paid' }
+  // A refund asked for but not done keeps the charge RECEIVED: it is refunding, never "paid, ask again".
+  if (PAID_STATUSES.has(payment.status)) return payment.refundInProgress ? { kind: 'refunding' } : { kind: 'paid' }
   if (payment.status === 'REFUNDED') return { kind: 'refunded' }
   if (REFUNDING_STATUSES.has(payment.status)) return { kind: 'refunding' }
   return { kind: 'unpaid' }

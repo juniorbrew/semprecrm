@@ -74,5 +74,5 @@ export const DICT_BOOKING_DEPOSITS: Record<string, string> = {
   paid: 'pago',
   refunded: 'devolvido',
   'kept by the company': 'retido pela empresa',
-  'refund not completed — return it manually': 'Estorno não concluído — devolva manualmente',
+  'refund not completed — return it manually': 'Estorno não concluído — confira no Asaas se ele aguarda sua autorização; se não houver pedido lá, devolva manualmente',
 }

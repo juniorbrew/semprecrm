@@ -194,6 +194,14 @@ describe('timeline: a webhook replay', () => {
     expect(await hook(w)).toEqual({ status: 200, body: { ok: true, action: 'none' } })
     expect(w.deposit()!.status).toBe('refunded')
   })
+
+  it('a refund the company authorized in Asaas after the 24 h alert still ends as refunded', async () => {
+    const w = makeWorld()
+    seedPending(w, { status: 'refund_failed', paid_at: NOW.toISOString() })
+    w.asaas.payments.get('pay_1')!.status = 'REFUNDED'
+    expect(await hook(w)).toEqual({ status: 200, body: { ok: true, action: 'refunded' } })
+    expect(w.deposit()).toMatchObject({ status: 'refunded', refunded_at: NOW.toISOString() })
+  })
 })
 
 describe('webhook authentication and matching', () => {

@@ -170,7 +170,7 @@ export function createTenantAsaas(opts: TenantAsaasOptions): TenantAsaas {
       return { encodedImage: qr.encodedImage, payload: qr.payload, expirationDate: qr.expirationDate }
     },
     async getPayment(paymentId) {
-      const p = await request<{ id?: unknown; customer?: unknown; value?: unknown; status?: unknown; deleted?: unknown }>(`/payments/${safeId(paymentId)}`, {}, true)
+      const p = await request<{ id?: unknown; customer?: unknown; value?: unknown; status?: unknown; deleted?: unknown; refunds?: unknown }>(`/payments/${safeId(paymentId)}`, {}, true)
       if (!p) return null
       return {
         id: typeof p.id === 'string' ? p.id : '',
@@ -178,6 +178,9 @@ export function createTenantAsaas(opts: TenantAsaasOptions): TenantAsaas {
         value: typeof p.value === 'number' ? p.value : Number.NaN,
         status: typeof p.status === 'string' ? p.status : '',
         deleted: p.deleted === true,
+        refundInProgress:
+          Array.isArray(p.refunds) &&
+          p.refunds.some((r: { status?: unknown } | null) => !!r && r.status !== 'DONE' && r.status !== 'CANCELLED'),
       }
     },
     async deletePayment(paymentId) {
