@@ -203,7 +203,7 @@ describe('ClosingSection', () => {
     await mount()
     const line = screen.getByTestId('deposit-line')
     expect(line.getAttribute('role')).toBe('alert')
-    expect(line.textContent).toMatch(/Estorno não concluído — devolva manualmente/)
+    expect(line.textContent).toMatch(/Estorno não concluído — confira no Asaas se ele aguarda sua autorização; se não houver pedido lá, devolva manualmente/)
   })
 
   it('a typo in a price is invalid and blocks closing; it never becomes zero', async () => {
