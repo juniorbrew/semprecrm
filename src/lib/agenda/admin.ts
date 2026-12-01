@@ -67,6 +67,9 @@ export interface ResourceInput {
   is_active?: boolean;
   sort_order?: number;
   service_ids?: string[];
+  commission_percent?: number | null;
+  /** service id -> percent of this professional on that service. */
+  service_commissions?: Record<string, number | null>;
   hours?: Pick<WorkingInterval, 'weekday' | 'start_minute' | 'end_minute'>[];
   exceptions?: Pick<DayException, 'on_date' | 'kind' | 'start_minute' | 'end_minute' | 'note'>[];
 }
@@ -86,7 +89,7 @@ export async function saveResource(
   id: string | null,
   input: ResourceInput,
 ): Promise<AgendaResource> {
-  const { service_ids, hours, exceptions, ...columns } = input;
+  const { service_ids, service_commissions, hours, exceptions, ...columns } = input;
   if (service_ids) await assertServicesBelong(db, accountId, service_ids);
 
   let resource: AgendaResource;
@@ -106,13 +109,26 @@ export async function saveResource(
 
   const rid = resource.id;
   if (service_ids) {
+    // The links are replaced, so the per-service percents are carried over unless the caller sends them.
+    const old = await db.from('agenda_resource_services').select('service_id, commission_percent').eq('resource_id', rid).eq('account_id', accountId);
+    if (old.error) throw fromRpcError(old.error);
+    const kept = new Map((old.data ?? []).map((l: { service_id: string; commission_percent: number | null }) => [l.service_id, l.commission_percent]));
     ok(await db.from('agenda_resource_services').delete().eq('resource_id', rid).eq('account_id', accountId));
     if (service_ids.length > 0) {
       ok(
         await db.from('agenda_resource_services').insert(
-          [...new Set(service_ids)].map((service_id) => ({ resource_id: rid, service_id, account_id: accountId })),
+          [...new Set(service_ids)].map((service_id) => ({
+            resource_id: rid,
+            service_id,
+            account_id: accountId,
+            commission_percent: service_commissions && service_id in service_commissions ? service_commissions[service_id] : (kept.get(service_id) ?? null),
+          })),
         ),
       );
+    }
+  } else if (service_commissions) {
+    for (const [service_id, commission_percent] of Object.entries(service_commissions)) {
+      ok(await db.from('agenda_resource_services').update({ commission_percent }).eq('resource_id', rid).eq('service_id', service_id).eq('account_id', accountId));
     }
   }
   if (hours) {

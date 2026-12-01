@@ -41,6 +41,7 @@ export const CLOSING_ERRORS: Record<string, { status: number; message: string }>
   AG014: { status: 409, message: 'O sinal ainda está aguardando pagamento. Espere o pagamento ou o vencimento.' },
   AG015: { status: 400, message: 'Os valores do fechamento não conferem. Revise itens, desconto e formas de pagamento.' },
   AG016: { status: 409, message: 'A situação do fechamento mudou. Atualize a tela.' },
+  AG019: { status: 409, message: 'O caixa deste dia já foi conferido. Peça a um administrador para reabrir o dia antes de reabrir esta conta.' },
   AG018: { status: 403, message: 'O desconto passa do limite do atendente (20% dos itens). Peça a um administrador.' },
 }
 

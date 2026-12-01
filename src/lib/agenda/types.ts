@@ -38,11 +38,15 @@ export interface AgendaResource {
   color: string | null;
   is_active: boolean;
   sort_order: number;
+  /** 0-100, admin screens only (migration 119); null = no commission. */
+  commission_percent?: number | null;
 }
 
 export interface AgendaResourceService {
   resource_id: string;
   service_id: string;
+  /** Percent for this professional on this service (beats the professional's default); admin screens only. */
+  commission_percent?: number | null;
 }
 
 /** weekday 0 = Sunday … 6 = Saturday; minutes since local midnight. */
