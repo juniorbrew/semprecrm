@@ -126,6 +126,12 @@ describe('decidePayment', () => {
     expect(decidePayment(dep, pay({ status: 'REFUND_IN_PROGRESS' }))).toEqual({ kind: 'refunding' })
   })
 
+  it('a refund waiting in the refunds list (e.g. for the company to authorize it in Asaas) is refunding, though the charge still says RECEIVED', () => {
+    // Seen in the sandbox: status RECEIVED + refunds[{status: AWAITING_CRITICAL_ACTION_AUTHORIZATION}].
+    expect(decidePayment(dep, pay({ status: 'RECEIVED', refundInProgress: true }))).toEqual({ kind: 'refunding' })
+    expect(decidePayment(dep, pay({ status: 'RECEIVED', refundInProgress: false }))).toEqual({ kind: 'paid' })
+  })
+
   it('a different id, customer or value is never believed, even when it says RECEIVED', () => {
     expect(decidePayment(dep, pay({ status: 'RECEIVED', id: 'pay_2' }))).toEqual({ kind: 'mismatch', field: 'id' })
     expect(decidePayment(dep, pay({ status: 'RECEIVED', customer: 'cus_2' }))).toEqual({ kind: 'mismatch', field: 'customer' })

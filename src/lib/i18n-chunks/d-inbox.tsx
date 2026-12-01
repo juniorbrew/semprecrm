@@ -799,7 +799,7 @@ registerDict({
   "overdue tasks": "atrasadas",
   "paid": "pago",
   "production": "produção",
-  "refund not completed — return it manually": "Estorno não concluído — devolva manualmente",
+  "refund not completed — return it manually": "Estorno não concluído — confira no Asaas se ele aguarda sua autorização; se não houver pedido lá, devolva manualmente",
   "refunded": "devolvido",
   "remove_tag needs contact + tag_id": "Remover etiqueta precisa de contato e etiqueta",
   "reply_to_message_id not found in this conversation": "A mensagem respondida não pertence a esta conversa",

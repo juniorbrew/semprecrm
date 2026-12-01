@@ -280,8 +280,9 @@ async function confirmIfScheduled(db: SupabaseClient, deps: DepositDeps, dep: De
   return true
 }
 
+/** Asaas says the money went back. Also after the 24 h alert: the company may authorize a waiting refund later. */
 async function markRefunded(db: SupabaseClient, deps: DepositDeps, dep: DepositRow): Promise<boolean> {
-  return changeStatus(db, dep.id, ['paid'], { status: 'refunded', refunded_at: deps.now().toISOString() })
+  return changeStatus(db, dep.id, ['paid', 'refund_failed'], { status: 'refunded', refunded_at: deps.now().toISOString() })
 }
 
 /** The company keeps a paid deposit (customer cancelled outside the window, or did not show up). */
@@ -413,7 +414,7 @@ export async function reconcileDeposit(db: SupabaseClient, deps: DepositDeps, de
       if (dep.status === 'paid' && !dep.refund_requested_at) await confirmIfScheduled(db, deps, dep)
       return 'none'
     case 'refunded':
-      if (dep.status === 'paid') return (await markRefunded(db, deps, dep)) ? 'refunded' : 'none'
+      if (dep.status === 'paid' || dep.status === 'refund_failed') return (await markRefunded(db, deps, dep)) ? 'refunded' : 'none'
       return 'none'
     case 'gone':
       return 'gone'

@@ -449,7 +449,7 @@ registerDict({
   "optional": "opcional",
   "paid": "pago",
   "production": "produção",
-  "refund not completed — return it manually": "Estorno não concluído — devolva manualmente",
+  "refund not completed — return it manually": "Estorno não concluído — confira no Asaas se ele aguarda sua autorização; se não houver pedido lá, devolva manualmente",
   "refunded": "devolvido",
   "selected": "selecionadas",
   "selected contacts": "selecionados",
