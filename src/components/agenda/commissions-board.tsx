@@ -38,7 +38,9 @@ export function CommissionsBoard() {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [lines, setLines] = useState<CommissionLine[] | null>(null);
+  // Lines are tagged with the professional they were asked for: an answer that arrives late for another one is ignored.
+  const [lines, setLines] = useState<{ resourceId: string; rows: CommissionLine[] } | null>(null);
+  const LINES_LIMIT = 500; // same as the database function
 
   // The first load has no period: the server answers with the current month in the account time zone.
   const load = useCallback(async (f?: string, tt?: string) => {
@@ -69,13 +71,15 @@ export function CommissionsBoard() {
       setOpenId(null);
       return;
     }
-    setOpenId(row.resource_id);
+    const id = row.resource_id;
+    setOpenId(id);
     setLines(null);
     try {
-      const res = await agendaFetch<Answer>(`/api/agenda/comissoes?from=${from}&to=${to}&resource_id=${row.resource_id}`);
-      setLines(res.lines ?? []);
+      // The period that is on screen (the applied one), not what is typed in the boxes and not yet applied.
+      const res = await agendaFetch<Answer>(`/api/agenda/comissoes?from=${data?.from}&to=${data?.to}&resource_id=${id}`);
+      setLines({ resourceId: id, rows: res.lines ?? [] });
     } catch (err) {
-      setOpenId(null);
+      setOpenId((cur) => (cur === id ? null : cur));
       toast.error(err instanceof Error ? err.message : t("Could not load. Try again."));
     }
   }
@@ -167,11 +171,12 @@ export function CommissionsBoard() {
                   </button>
                   {open && (
                     <div className="border-t border-border bg-muted/30 px-4 py-2">
-                      {lines === null ? (
+                      {lines === null || lines.resourceId !== r.resource_id ? (
                         <Loader2 className="my-2 size-4 animate-spin text-muted-foreground" aria-hidden="true" />
                       ) : (
+                        <>
                         <ul className="divide-y divide-border">
-                          {lines.map((l) => (
+                          {lines.rows.map((l) => (
                             <li key={l.closing_id} className="flex items-center gap-3 py-2 text-sm">
                               <div className="min-w-0 flex-1">
                                 <p className="truncate text-foreground" data-no-translate>{l.title}</p>
@@ -184,6 +189,8 @@ export function CommissionsBoard() {
                             </li>
                           ))}
                         </ul>
+                        {lines.rows.length >= LINES_LIMIT && <p className="py-2 text-xs text-muted-foreground">{t("Showing the first 500")}</p>}
+                        </>
                       )}
                     </div>
                   )}

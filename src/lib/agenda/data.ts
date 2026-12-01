@@ -66,9 +66,13 @@ export interface ConfigRange {
   to?: string;
 }
 
+/** Every readable column of agenda_resources: commission_percent is NOT granted to the user client (migration 119). */
+const RESOURCE_COLUMNS = 'id, account_id, name, kind, user_id, color, is_active, sort_order, created_at, updated_at';
+
 /**
  * `withCommission` (admin screens only): include the commission percentages (migration 119) of professionals and of
- * their services. Everyone else never gets them: this config also feeds the public booking page and the AI.
+ * their services. Users cannot read those columns, so the caller passes the service client AFTER checking the role.
+ * Everyone else never gets them: this config also feeds the public booking page and the AI.
  */
 export async function loadConfig(
   db: AgendaDb,
@@ -80,7 +84,7 @@ export async function loadConfig(
   const [tz, services, resources, links, hours, exceptions, settings] = await Promise.all([
     loadTimezone(db, accountId),
     db.from('agenda_services').select('*').eq('account_id', accountId).order('sort_order').order('name'),
-    db.from('agenda_resources').select('*').eq('account_id', accountId).order('sort_order').order('name'),
+    db.from('agenda_resources').select(options.withCommission ? `${RESOURCE_COLUMNS}, commission_percent` : RESOURCE_COLUMNS).eq('account_id', accountId).order('sort_order').order('name'),
     db.from('agenda_resource_services').select((options.withCommission ? 'resource_id, service_id, commission_percent' : 'resource_id, service_id') as string).eq('account_id', accountId),
     db.from('agenda_working_hours').select('*').eq('account_id', accountId),
     fetchAll<DayException>(() => {
@@ -100,12 +104,7 @@ export async function loadConfig(
       slot_step_minutes: s?.slot_step_minutes ?? DEFAULT_AGENDA_SETTINGS.slot_step_minutes,
     },
     services: check<AgendaService[]>(services),
-    resources: check<AgendaResource[]>(resources).map((r) => {
-      if (options.withCommission) return r;
-      const { commission_percent: _hidden, ...rest } = r;
-      void _hidden;
-      return rest;
-    }),
+    resources: check<AgendaResource[]>(resources as unknown as Parameters<typeof check<AgendaResource[]>>[0]),
     resource_services: check<AgendaResourceService[]>(links as unknown as Parameters<typeof check<AgendaResourceService[]>>[0]),
     working_hours: check<WorkingInterval[]>(hours),
     exceptions,

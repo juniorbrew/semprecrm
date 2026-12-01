@@ -4,12 +4,13 @@
 // refunded that day, the day's closings, and the drawer check ("Conferir caixa"). Checking closes the day: its
 // bills cannot be reopened until an admin reopens the day. All sums come from the database.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useAuth } from "@/hooks/use-auth";
 import { useCan } from "@/hooks/use-can";
 import { useLanguage } from "@/hooks/use-language";
 import { parseMoneyStrict } from "@/lib/booking-deposits/closing-math";
@@ -35,7 +36,11 @@ const hour = (iso: string, tz: string) => new Intl.DateTimeFormat("pt-BR", { tim
 export function CashRegister() {
   const { t } = useLanguage();
   const isAdmin = useCan("edit-settings");
+  const { profileLoading } = useAuth();
   const [day, setDay] = useState("");
+  // Only the newest load may write the screen, and an answer about another day is dropped.
+  const seq = useRef(0);
+  const dayRef = useRef("");
   const [data, setData] = useState<Answer | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -46,19 +51,37 @@ export function CashRegister() {
   const [moneyError, setMoneyError] = useState(false);
   const [confirmReopen, setConfirmReopen] = useState(false);
 
+  const resetForm = () => {
+    setOpening("");
+    setCounted("");
+    setNote("");
+    setMoneyError(false);
+  };
+
   const load = useCallback(async (d?: string) => {
+    const mine = ++seq.current;
     setLoading(true);
     setFailed(false);
     try {
       const res = await agendaFetch<Answer>(`/api/agenda/caixa${d ? `?day=${d}` : ""}`);
+      if (mine !== seq.current) return;
+      if (res.summary.day !== dayRef.current) {
+        // A different day: what was typed for the other day does not carry over.
+        setOpening("");
+        setCounted("");
+        setNote("");
+        setMoneyError(false);
+      }
+      dayRef.current = res.summary.day;
       setData(res);
       setDay(res.summary.day);
       setConfirmReopen(false);
     } catch (err) {
+      if (mine !== seq.current) return;
       setFailed(true);
       toast.error(err instanceof Error ? err.message : t("Could not load. Try again."));
     } finally {
-      setLoading(false);
+      if (mine === seq.current) setLoading(false);
     }
   }, [t]);
 
@@ -66,6 +89,8 @@ export function CashRegister() {
     if (isAdmin) void load();
   }, [isAdmin, load]);
 
+  // No "only admins" flash while the profile is still loading.
+  if (profileLoading) return <Loader2 className="m-6 size-4 animate-spin text-muted-foreground" aria-hidden="true" />;
   if (!isAdmin) return <p className="p-6 text-sm text-muted-foreground">{t("Only admins can see the cash register.")}</p>;
 
   const s = data?.summary;
@@ -77,15 +102,21 @@ export function CashRegister() {
   const diff = expected !== null && countedCents !== null ? countedCents - expected : null;
 
   async function post(path: string, body: unknown, done: string) {
+    const postedDay = day;
     setBusy(true);
     try {
       const res = await agendaFetch<{ summary: CashSummary }>(path, { method: "POST", body: JSON.stringify(body) });
+      toast.success(done);
+      // The person may have moved to another day while this was saving: then the answer is not for this screen.
+      if (res.summary.day !== dayRef.current) return;
+      seq.current++; // a load that started before this answer is older than it
+      setLoading(false);
       setData((d) => (d ? { ...d, summary: res.summary } : d));
       setConfirmReopen(false);
-      toast.success(done);
+      resetForm();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("Could not load. Try again."));
-      void load(day);
+      if (postedDay === dayRef.current) void load(postedDay);
     } finally {
       setBusy(false);
     }
@@ -101,14 +132,14 @@ export function CashRegister() {
       </header>
 
       <div className="flex items-end gap-2">
-        <Button type="button" variant="outline" size="icon-sm" aria-label={t("Previous day")} disabled={loading || !day} onClick={() => void load(shift(day, -1))}>
+        <Button type="button" variant="outline" size="icon-sm" aria-label={t("Previous day")} disabled={loading || busy || !day} onClick={() => void load(shift(day, -1))}>
           <ChevronLeft className="size-4" />
         </Button>
         <label className="grid gap-1 text-xs font-medium text-muted-foreground">
           {t("Day")}
-          <Input type="date" value={day} onChange={(e) => e.target.value && void load(e.target.value)} className="h-9 w-44" />
+          <Input type="date" value={day} disabled={busy} onChange={(e) => e.target.value && void load(e.target.value)} className="h-9 w-44" />
         </label>
-        <Button type="button" variant="outline" size="icon-sm" aria-label={t("Next day")} disabled={loading || !day} onClick={() => void load(shift(day, 1))}>
+        <Button type="button" variant="outline" size="icon-sm" aria-label={t("Next day")} disabled={loading || busy || !day} onClick={() => void load(shift(day, 1))}>
           <ChevronRight className="size-4" />
         </Button>
         {loading && <Loader2 className="mb-2 size-4 animate-spin text-muted-foreground" aria-hidden="true" />}
@@ -158,6 +189,11 @@ export function CashRegister() {
                   <Row label={t("Difference")} value={diffLabel(checked.difference_cents)} strong tone={checked.difference_cents === 0 ? "ok" : "warn"} />
                 </dl>
                 {checked.note && <p className="text-muted-foreground" data-no-translate>{checked.note}</p>}
+                {checked.cash_cents !== s.cash_cents && (
+                  <p role="status" className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+                    {t("The cash received on this day changed after the check")}: {brl(checked.cash_cents)} → {brl(s.cash_cents)}
+                  </p>
+                )}
                 {confirmReopen ? (
                   <div role="alert" className="space-y-2 rounded-md border border-border bg-muted/50 p-3">
                     <p>{t("Reopen this day? Its bills can be reopened again, and the first check stays in the history.")}</p>

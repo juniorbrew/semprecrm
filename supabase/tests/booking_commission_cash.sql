@@ -83,7 +83,8 @@ SELECT l.label, (agenda_book_appointment(t.acc_a, l.svc, l.res, t.contact_a, l.t
     ('r2a', t.svc1, t.res2, '2030-01-07 12:00+00'), ('r2b', t.svc2, t.res2, '2030-01-07 14:00+00'),
     ('np',  t.svc1, t.res3, '2030-01-07 12:00+00'),
     ('c1',  t.svc1, t.res1, '2030-01-08 12:00+00'), ('c2', t.svc1, t.res1, '2030-01-08 14:00+00'), ('c3', t.svc1, t.res1, '2030-01-08 16:00+00'),
-    ('d1',  t.svc1, t.res1, '2030-01-09 12:00+00'), ('d2', t.svc1, t.res1, '2030-01-09 14:00+00')) AS l(label, svc, res, ts)
+    ('d1',  t.svc1, t.res1, '2030-01-09 12:00+00'), ('d2', t.svc1, t.res1, '2030-01-09 14:00+00'),
+    ('x1',  t.svc1, t.res1, '2030-01-10 12:00+00'), ('x2', t.svc1, t.res1, '2030-01-10 14:00+00'), ('x3', t.svc1, t.res1, '2030-01-10 16:00+00')) AS l(label, svc, res, ts)
 UNION ALL
 SELECT 'b', (agenda_book_appointment(t.acc_b, t.svc_b, t.res_b, t.contact_b, '2030-01-07 12:00+00')).id FROM t;
 GRANT SELECT ON ev TO anon, authenticated, service_role;
@@ -288,5 +289,78 @@ SELECT pg_temp.assert_eq((SELECT count(*) FROM booking_cash_days WHERE day = '20
 SELECT pg_temp.assert_eq((SELECT count(*) FROM booking_cash_days WHERE day = '2020-03-10' AND reopened_at IS NULL), 1, 'only one is open');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM audit_log WHERE account_id = (SELECT acc_a FROM t) AND action = 'booking.cash_day_reopened'), 1, 'reopening the day is audited');
 SELECT pg_temp.assert_eq((SELECT difference_cents FROM booking_cash_days WHERE day = '2020-03-10' AND reopened_at IS NULL), 3000, 'second check: counted 3000 - opening 0 - cash 0 (c1 was reopened)');
+
+-- ================= a reopened closing is not part of the day =================
+SELECT pg_temp.assert_true((SELECT (j->>'closings')::int = 1 AND (j->>'cash_cents')::int = 0 AND (j->>'card_cents')::int = 3000 AND (j->>'pix_cents')::int = 0 AND (j->>'total_cents')::int = 3000
+  FROM (SELECT booking_cash_summary((SELECT acc_a FROM t), '11900000-0000-4000-8000-0000000000a1', '2020-03-10') AS j) q), 'the 10th without c1 (reopened): only c2 is counted');
+SELECT pg_temp.assert_true((SELECT (booking_cash_summary((SELECT acc_a FROM t), '11900000-0000-4000-8000-0000000000a1', '2020-03-10')->'cash_day'->>'cash_cents')::int = 0), 'the new check froze the cash of the day as it was then');
+
+-- ================= a discount bigger than the items is refused =================
+SET LOCAL ROLE service_role;
+SELECT pg_temp.fails(format($q$SELECT booking_close_appointment(%L, %L, '11900000-0000-4000-8000-0000000000a2', '[{"label":"Corte","cents":1000}]', 1001, '[]')$q$, (SELECT acc_a FROM t), pg_temp.ev('x3')), 'AG015', 'a discount bigger than the items');
+RESET ROLE;
+
+-- ================= deleting an appointment cannot erase its closing =================
+UPDATE calendar_events SET owner_user_id = '11900000-0000-4000-8000-0000000000a3' WHERE id IN (pg_temp.ev('x1'), pg_temp.ev('x2'));
+SET LOCAL ROLE service_role;
+SELECT pg_temp.cl('x1', 'a3', '[{"label":"Corte","cents":5000}]', 0, '[{"method":"cash","cents":5000}]');
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '11900000-0000-4000-8000-0000000000a3', true);
+SELECT pg_temp.fails(format($q$DELETE FROM calendar_events WHERE id = %L$q$, pg_temp.ev('x1')), 'AG016', 'an agent cannot delete an appointment that has an open closing');
+RESET ROLE;
+SELECT pg_temp.assert_eq((SELECT count(*) FROM booking_closings WHERE event_id = pg_temp.ev('x1') AND reopened_at IS NULL), 1, 'the closing is still there');
+SELECT set_config('request.jwt.claim.sub', '', true);
+SET LOCAL ROLE service_role;
+SELECT booking_reopen_closing((SELECT acc_a FROM t), pg_temp.ev('x1'), '11900000-0000-4000-8000-0000000000a2');
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '11900000-0000-4000-8000-0000000000a3', true);
+SELECT pg_temp.ok(format($q$DELETE FROM calendar_events WHERE id = %L$q$, pg_temp.ev('x1')), 'after reopening the bill the appointment can be deleted');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+SELECT pg_temp.assert_eq((SELECT count(*) FROM calendar_events WHERE id = pg_temp.ev('x1')), 0, 'it is gone');
+-- an appointment never closed is deleted as before
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '11900000-0000-4000-8000-0000000000a3', true);
+SELECT pg_temp.ok(format($q$DELETE FROM calendar_events WHERE id = %L$q$, pg_temp.ev('x2')), 'an appointment without a closing is deleted');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+SELECT pg_temp.assert_eq((SELECT count(*) FROM calendar_events WHERE id = pg_temp.ev('x2')), 0, 'x2 is gone (the agent owns it, so RLS allowed the delete)');
+
+-- ================= a checked day takes no new closing =================
+CREATE TEMP TABLE today AS SELECT (now() AT TIME ZONE booking_account_tz((SELECT acc_a FROM t)))::date AS d;
+GRANT SELECT ON today TO service_role;
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok(format($q$SELECT booking_cash_close_day(%L, '11900000-0000-4000-8000-0000000000a2', %L, 0, 0, NULL)$q$, (SELECT acc_a FROM t), (SELECT d FROM today)), 'the admin checks today');
+SELECT pg_temp.fails(format($q$SELECT booking_close_appointment(%L, %L, '11900000-0000-4000-8000-0000000000a3', '[{"label":"Corte","cents":5000}]', 0, '[{"method":"cash","cents":5000}]')$q$, (SELECT acc_a FROM t), pg_temp.ev('x3')), 'AG019', 'an agent cannot close a bill on a checked day');
+SELECT pg_temp.fails(format($q$SELECT booking_close_appointment(%L, %L, '11900000-0000-4000-8000-0000000000a1', '[{"label":"Corte","cents":5000}]', 0, '[{"method":"cash","cents":5000}]')$q$, (SELECT acc_a FROM t), pg_temp.ev('x3')), 'AG019', 'nor the owner');
+SELECT booking_cash_reopen_day((SELECT acc_a FROM t), '11900000-0000-4000-8000-0000000000a2', (SELECT d FROM today));
+SELECT pg_temp.ok(format($q$SELECT booking_close_appointment(%L, %L, '11900000-0000-4000-8000-0000000000a3', '[{"label":"Corte","cents":5000}]', 0, '[{"method":"cash","cents":5000}]')$q$, (SELECT acc_a FROM t), pg_temp.ev('x3')), 'after the day is reopened the bill closes');
+RESET ROLE;
+
+-- ================= commission percents are hidden from users (column grants) =================
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '11900000-0000-4000-8000-0000000000a3', true);
+SELECT pg_temp.fails($q$SELECT commission_percent FROM agenda_resources$q$, '42501', 'an agent cannot read the professional percent');
+SELECT pg_temp.fails($q$SELECT * FROM agenda_resources$q$, '42501', 'select * on resources is refused');
+SELECT pg_temp.fails($q$SELECT commission_percent FROM agenda_resource_services$q$, '42501', 'an agent cannot read the per-service percent');
+SELECT pg_temp.fails($q$SELECT * FROM agenda_resource_services$q$, '42501', 'select * on the links is refused');
+SELECT pg_temp.assert_true((SELECT count(*) > 0 FROM agenda_resources), 'count(*) still works');
+SELECT pg_temp.assert_true((SELECT count(name) > 0 FROM agenda_resources), 'an agent still reads the professional name');
+SELECT pg_temp.assert_true((SELECT count(service_id) > 0 FROM agenda_resource_services), 'and the links');
+SELECT set_config('request.jwt.claim.sub', '11900000-0000-4000-8000-0000000000a2', true);
+SELECT pg_temp.fails($q$SELECT commission_percent FROM agenda_resources$q$, '42501', 'not even an admin reads it with the user client (the server reads it)');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true);
+
+-- ================= deleting a whole account still works, closings and all =================
+SET LOCAL ROLE service_role;
+SELECT booking_close_appointment((SELECT acc_b FROM t), pg_temp.ev('b'), '11900000-0000-4000-8000-0000000000b1', '[{"label":"Corte","cents":5000}]', 0, '[{"method":"cash","cents":5000}]');
+RESET ROLE;
+SELECT pg_temp.assert_eq((SELECT count(*) FROM booking_closings WHERE account_id = (SELECT acc_b FROM t)), 1, 'B has a closing');
+SELECT pg_temp.ok(format($q$DELETE FROM accounts WHERE id = %L$q$, (SELECT acc_b FROM t)), 'deleting the account removes its appointments and closings');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM booking_closings WHERE account_id = (SELECT acc_b FROM t)), 0, 'the closing went with the account');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM calendar_events WHERE account_id = (SELECT acc_b FROM t)), 0, 'and the appointments');
 
 ROLLBACK;

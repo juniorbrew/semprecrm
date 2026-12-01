@@ -177,3 +177,22 @@ describe('a closed appointment cannot be cancelled behind the bill', () => {
     expect(e.message).toMatch(/Reabra a conta/)
   })
 })
+
+describe('what the closing answers (migration 119)', () => {
+  const row = { id: 'c1', event_id: EV, total_cents: 8000, resource_id: 'r1', commission_percent: 10, commission_cents: 800 }
+  const db = () => makeFakeDb({ booking_deposits: [] } as never, { rpc: () => ({ data: row, error: null }) }).db
+
+  it('never hands the commission or the professional to whoever closes or reopens', async () => {
+    const closed = await closeAppointment(db(), { accountId: ACC, eventId: EV, actorId: USER, body: bill() })
+    expect(closed).toEqual({ id: 'c1', event_id: EV, total_cents: 8000 })
+    const reopened = await reopenClosing(db(), { accountId: ACC, eventId: EV, actorId: USER })
+    expect(reopened).toEqual({ id: 'c1', event_id: EV, total_cents: 8000 })
+  })
+
+  it('a checked cash day (AG019) is a 409 with a message that sends the person to an admin', async () => {
+    const w = makeFakeDb({ booking_deposits: [] } as never, { rpc: () => ({ data: null, error: { code: 'AG019', message: 'x' } }) })
+    const err = await closeAppointment(w.db, { accountId: ACC, eventId: EV, actorId: USER, body: bill() }).catch((e) => e)
+    expect(err.status).toBe(409)
+    expect(err.message).toMatch(/administrador/)
+  })
+})

@@ -10,6 +10,9 @@ export const DICT_BOOKING_COMMISSION: Record<string, string> = {
     'O campo ao lado de cada serviço é a comissão naquele serviço. Vazio usa o percentual padrão.',
   'Commission: 0 to 100, up to two decimals.': 'Comissão: de 0 a 100, com até 2 casas decimais.',
   // Navigation and titles
+  'This appointment has a closed bill. Reopen the bill first.': 'Este agendamento tem uma conta fechada. Reabra a conta antes de excluir.',
+  'The cash received on this day changed after the check': 'O dinheiro recebido neste dia mudou depois da conferência',
+  'Showing the first 500': 'Mostrando os primeiros 500',
   'Agenda sections': 'Seções da agenda',
   Commissions: 'Comissões',
   'Cash register': 'Caixa',

@@ -23,7 +23,7 @@ export class CashError extends Error {
 export const CASH_ERRORS: Record<string, { status: number; message: string }> = {
   '42501': { status: 403, message: 'Você não tem permissão para ver isto.' },
   AG015: { status: 400, message: 'Dados inválidos. Revise o período, o dia e os valores.' },
-  AG019: { status: 409, message: 'O caixa deste dia já foi conferido. Peça a um administrador para reabrir o dia antes de reabrir esta conta.' },
+  AG019: { status: 409, message: 'O caixa deste dia já foi conferido. Peça a um administrador para reabrir o dia.' },
   AG020: { status: 409, message: 'A situação do caixa deste dia mudou. Atualize a tela.' },
 }
 

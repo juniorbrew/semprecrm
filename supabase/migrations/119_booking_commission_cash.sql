@@ -16,7 +16,7 @@
 --     (accounts.preferences.business_hours.timezone, padrão America/Sao_Paulo).
 --
 -- Regra 076: REVOKE ALL e depois GRANT estreito; toda função com SET search_path.
--- Códigos novos: AG019 dia do caixa conferido (não reabre fechamento), AG020 situação do dia do caixa
+-- Códigos novos: AG019 dia do caixa conferido (não reabre nem fecha conta), AG020 situação do dia do caixa
 -- (já conferido / não conferido). Valores inválidos reaproveitam AG015.
 -- Rollback: supabase/rollback/119_rollback.sql
 -- ============================================================
@@ -520,5 +520,156 @@ $$;
 ALTER FUNCTION public.booking_cash_reopen_day(uuid, uuid, date) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.booking_cash_reopen_day(uuid, uuid, date) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.booking_cash_reopen_day(uuid, uuid, date) TO service_role;
+
+-- ---- booking_close_appointment: a checked day takes no new closing (AG019) -----------------------------
+CREATE OR REPLACE FUNCTION public.booking_close_appointment(
+  p_account_id UUID,
+  p_event_id UUID,
+  p_actor_id UUID,
+  p_items JSONB,
+  p_discount_cents INTEGER,
+  p_payments JSONB
+) RETURNS public.booking_closings
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_role   public.account_role_enum;
+  v_ev     public.calendar_events;
+  v_dep    INTEGER := 0;
+  v_sum    BIGINT;
+  v_total  BIGINT;
+  v_item   JSONB;
+  v_row    public.booking_closings;
+  v_name   TEXT;
+  v_day    DATE;
+BEGIN
+  SELECT account_role INTO v_role FROM public.profiles WHERE user_id = p_actor_id AND account_id = p_account_id;
+  IF v_role IS NULL OR v_role NOT IN ('owner', 'admin', 'agent') THEN
+    RAISE EXCEPTION 'forbidden' USING ERRCODE = '42501';
+  END IF;
+  IF NOT private.account_is_writable(p_account_id) THEN
+    RAISE EXCEPTION 'read_only_account: this account is read-only (trial ended or payment overdue)' USING ERRCODE = '42501';
+  END IF;
+
+  -- A checked cash day takes no new closing (the bill closes now, so it would land on today's day). Same lock as
+  -- booking_cash_close_day: checking the register and closing a bill never cross.
+  v_day := (now() AT TIME ZONE public.booking_account_tz(p_account_id))::date;
+  PERFORM pg_advisory_xact_lock(hashtextextended(p_account_id::text || ':' || v_day::text, 0));
+  IF EXISTS (SELECT 1 FROM public.booking_cash_days WHERE account_id = p_account_id AND day = v_day AND reopened_at IS NULL) THEN
+    RAISE EXCEPTION 'booking_cash_day_checked' USING ERRCODE = 'AG019';
+  END IF;
+
+  SELECT * INTO v_ev FROM public.calendar_events
+   WHERE id = p_event_id AND account_id = p_account_id AND service_id IS NOT NULL FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'agenda_appointment_not_found' USING ERRCODE = 'AG009';
+  END IF;
+  IF v_ev.status NOT IN ('scheduled', 'confirmed', 'completed') THEN
+    RAISE EXCEPTION 'booking_closing_bad_status' USING ERRCODE = 'AG013';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.booking_closings WHERE event_id = p_event_id AND reopened_at IS NULL) THEN
+    RAISE EXCEPTION 'booking_closing_already_closed' USING ERRCODE = 'AG016';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.booking_deposits WHERE event_id = p_event_id AND status = 'pending') THEN
+    RAISE EXCEPTION 'booking_closing_deposit_pending' USING ERRCODE = 'AG014';
+  END IF;
+
+  -- Formato das listas (os CHECKs da tabela repetem as somas).
+  IF p_items IS NULL OR p_payments IS NULL OR p_discount_cents IS NULL OR p_discount_cents < 0
+     OR jsonb_typeof(p_items) <> 'array' OR jsonb_typeof(p_payments) <> 'array' THEN
+    RAISE EXCEPTION 'booking_closing_invalid' USING ERRCODE = 'AG015';
+  END IF;
+  IF jsonb_array_length(p_items) NOT BETWEEN 1 AND 30 OR jsonb_array_length(p_payments) > 8 THEN
+    RAISE EXCEPTION 'booking_closing_invalid' USING ERRCODE = 'AG015';
+  END IF;
+  FOR v_item IN SELECT e FROM jsonb_array_elements(p_items) e LOOP
+    IF jsonb_typeof(v_item) <> 'object'
+       OR jsonb_typeof(v_item->'label') IS DISTINCT FROM 'string'
+       OR jsonb_typeof(v_item->'cents') IS DISTINCT FROM 'number'
+       OR length(btrim(v_item->>'label')) NOT BETWEEN 1 AND 80
+       OR (v_item->>'cents') !~ '^[0-9]{1,7}$' THEN
+      RAISE EXCEPTION 'booking_closing_invalid' USING ERRCODE = 'AG015';
+    END IF;
+  END LOOP;
+  FOR v_item IN SELECT e FROM jsonb_array_elements(p_payments) e LOOP
+    IF jsonb_typeof(v_item) <> 'object'
+       OR jsonb_typeof(v_item->'method') IS DISTINCT FROM 'string'
+       OR (v_item->>'method') NOT IN ('cash', 'card', 'pix', 'other')
+       OR jsonb_typeof(v_item->'cents') IS DISTINCT FROM 'number'
+       OR (v_item->>'cents') !~ '^[1-9][0-9]{0,6}$' THEN
+      RAISE EXCEPTION 'booking_closing_invalid' USING ERRCODE = 'AG015';
+    END IF;
+  END LOOP;
+
+  SELECT cents INTO v_dep FROM public.booking_deposits
+   WHERE event_id = p_event_id AND status = 'paid' AND refund_requested_at IS NULL;
+  v_dep := COALESCE(v_dep, 0);
+
+  v_sum := public.booking_cents_sum(p_items);
+  -- Desconto maior que os itens é conta inválida (vem antes do teto do atendente).
+  IF p_discount_cents > v_sum THEN
+    RAISE EXCEPTION 'booking_closing_invalid' USING ERRCODE = 'AG015';
+  END IF;
+  -- Atendente dá no máximo 20% dos itens; admin e dono não têm teto.
+  IF v_role = 'agent' AND p_discount_cents::bigint * 5 > v_sum THEN
+    RAISE EXCEPTION 'booking_closing_discount_cap' USING ERRCODE = 'AG018';
+  END IF;
+  v_total := v_sum - p_discount_cents - v_dep;
+  IF v_total < 0 OR public.booking_cents_sum(p_payments) <> v_total THEN
+    RAISE EXCEPTION 'booking_closing_invalid' USING ERRCODE = 'AG015';
+  END IF;
+
+  INSERT INTO public.booking_closings(account_id, event_id, items, discount_cents, deposit_cents, total_cents, payments, closed_by)
+  VALUES (p_account_id, p_event_id, p_items, p_discount_cents, v_dep, v_total, p_payments, p_actor_id)
+  RETURNING * INTO v_row;
+
+  IF v_ev.status <> 'completed' THEN
+    PERFORM public.agenda_set_appointment_status(p_account_id, p_event_id, 'completed');
+  END IF;
+
+  SELECT COALESCE(NULLIF(btrim(full_name), ''), email, 'Equipe') INTO v_name FROM public.profiles WHERE user_id = p_actor_id;
+  INSERT INTO public.audit_log(account_id, actor_user_id, actor_name, action, entity_type, entity_id, metadata)
+  VALUES (p_account_id, p_actor_id, COALESCE(v_name, 'Equipe'), 'booking.closed', 'appointment', p_event_id::text,
+          jsonb_build_object('total_cents', v_total, 'discount_cents', p_discount_cents, 'deposit_cents', v_dep));
+  RETURN v_row;
+END;
+$$;
+ALTER FUNCTION public.booking_close_appointment(uuid, uuid, uuid, jsonb, integer, jsonb) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.booking_close_appointment(uuid, uuid, uuid, jsonb, integer, jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.booking_close_appointment(uuid, uuid, uuid, jsonb, integer, jsonb) TO service_role;
+
+-- ---- an appointment with an open closing cannot be deleted --------------------------------------------
+-- booking_closings is ON DELETE CASCADE (117): without this, deleting the appointment (drawer, PostgREST) would erase
+-- the cash of the day and the commission, and skip the AG019 block. Reopen the bill first (that is audited).
+-- Deleting the whole account still works: the account row is already gone when its appointments are cascaded.
+CREATE OR REPLACE FUNCTION public.booking_closing_delete_guard() RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.booking_closings c WHERE c.event_id = OLD.id AND c.reopened_at IS NULL)
+     AND EXISTS (SELECT 1 FROM public.accounts a WHERE a.id = OLD.account_id) THEN
+    RAISE EXCEPTION 'booking_closing_open_delete' USING ERRCODE = 'AG016';
+  END IF;
+  RETURN OLD;
+END;
+$$;
+ALTER FUNCTION public.booking_closing_delete_guard() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.booking_closing_delete_guard() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS booking_closing_delete_guard ON public.calendar_events;
+CREATE TRIGGER booking_closing_delete_guard BEFORE DELETE ON public.calendar_events
+  FOR EACH ROW EXECUTE FUNCTION public.booking_closing_delete_guard();
+
+-- ---- the commission percents are not readable by users --------------------------------------------------
+-- Column grants: every column except commission_percent. Writes keep their table-level grants (RLS still limits them
+-- to admin+). The server reads the percents with the service client after checking the role.
+REVOKE SELECT ON TABLE public.agenda_resources FROM authenticated;
+GRANT SELECT (id, account_id, name, kind, user_id, color, is_active, sort_order, created_at, updated_at)
+  ON TABLE public.agenda_resources TO authenticated;
+REVOKE SELECT ON TABLE public.agenda_resource_services FROM authenticated;
+GRANT SELECT (resource_id, service_id, account_id) ON TABLE public.agenda_resource_services TO authenticated;
 
 COMMIT;
