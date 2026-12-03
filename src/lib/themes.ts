@@ -1,49 +1,68 @@
 /**
  * Single source of truth for the color-theme catalog.
  *
- * The CSS variables themselves live in `src/app/globals.css` under
- * `html[data-theme="..."]` blocks — that file is the one we paste
- * theme tokens into. This module only carries the metadata the UI
- * (settings picker, no-flash boot script) needs.
- *
- * Adding a new theme is a two-step change:
- *   1. Append the new `html[data-theme="<id>"]` block in globals.css
- *      with every token from an existing theme (use violet as the
- *      shape reference).
- *   2. Add an entry below. The order here drives the picker grid.
+ * The CSS variables live in `src/app/globals.css`: each theme block
+ * (`html[data-theme="<id>"]`) defines only its raw palette (`--th-*`);
+ * the mapping from palette to app tokens (--primary, --nav-*, …) is
+ * written once per mode. Adding a theme = one palette block there +
+ * one entry below. The order here drives the pickers.
  */
 
 export const THEME_IDS = [
-  "violet",
-  "emerald",
-  "cobalt",
-  "amber",
-  "rose",
+  "azul",
+  "verde",
+  "azul-escuro",
+  "vermelho",
+  "laranja",
+  "preto",
 ] as const;
 
 export type ThemeId = (typeof THEME_IDS)[number];
 
-export const DEFAULT_THEME: ThemeId = "violet";
-
-export const STORAGE_KEY = "wacrm.theme";
+/** Official default ("Azul claro"). */
+export const DEFAULT_THEME: ThemeId = "azul";
 
 /**
- * MODE — the light/dark dimension, orthogonal to the accent theme.
- *
- * The CSS variables live in `src/app/globals.css` under
- * `html[data-mode="..."]` blocks (neutral surfaces only). Applied
- * at runtime via `document.documentElement.dataset.mode`. Dark is
- * the historical default and stays the app's identity; light is the
- * opt-in eye-strain-friendly alternative.
- *
- * Persisted under its own localStorage key so it composes freely
- * with the accent choice (you can run Violet-light or Violet-dark).
+ * Theme last APPLIED in this browser (read by the no-flash boot
+ * script). Trying a color in the picker does not write it; only the
+ * user's saved color (or the default) does.
+ */
+export const STORAGE_KEY = "wacrm.theme";
+
+/** The user's saved color (COR PADRÃO), one per `<account>:<user>`. */
+export function savedThemeKey(owner: string): string {
+  return `${STORAGE_KEY}:${owner}`;
+}
+
+export function readSavedTheme(owner: string | null): ThemeId | null {
+  if (!owner) return null;
+  try {
+    const value = localStorage.getItem(savedThemeKey(owner));
+    return isThemeId(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSavedTheme(owner: string | null, theme: ThemeId | null): void {
+  if (!owner) return;
+  try {
+    if (theme) localStorage.setItem(savedThemeKey(owner), theme);
+    else localStorage.removeItem(savedThemeKey(owner));
+  } catch {
+    // private browsing: the choice still applies for this tab
+  }
+}
+
+/**
+ * MODE — light/dark, orthogonal to the color theme
+ * (`html[data-mode]`). Light is the default: a white work area.
  */
 export const MODES = ["light", "dark"] as const;
 
 export type Mode = (typeof MODES)[number];
 
-export const DEFAULT_MODE: Mode = "dark";
+export const DEFAULT_MODE: Mode = "light";
 
 export const MODE_STORAGE_KEY = "wacrm.mode";
 
@@ -57,46 +76,17 @@ export interface ThemeMeta {
   id: ThemeId;
   name: string;
   tagline: string;
-  /**
-   * Static swatch color for the picker chip. Hard-coded so the boot
-   * script / picker cards don't need a getComputedStyle round trip
-   * before the page settles. Must mirror `--primary` of the same
-   * theme in globals.css.
-   */
+  /** Picker swatch; mirrors `--th-primary` of the same theme. */
   swatch: string;
 }
 
 export const THEMES: ReadonlyArray<ThemeMeta> = [
-  {
-    id: "violet",
-    name: "Violet",
-    tagline: "The default — confident, slightly playful.",
-    swatch: "oklch(0.526 0.247 293)",
-  },
-  {
-    id: "emerald",
-    name: "Emerald",
-    tagline: "Growth-coded, nods at messaging without copying WhatsApp green.",
-    swatch: "oklch(0.62 0.16 162)",
-  },
-  {
-    id: "cobalt",
-    name: "Cobalt",
-    tagline: "Clean B2B-SaaS blue — calm and product-y.",
-    swatch: "oklch(0.585 0.2 254)",
-  },
-  {
-    id: "amber",
-    name: "Amber",
-    tagline: "Warm and friendly — feels good for SMB teams.",
-    swatch: "oklch(0.745 0.16 65)",
-  },
-  {
-    id: "rose",
-    name: "Rose",
-    tagline: "Bold and modern — D2C, creator-economy, lifestyle.",
-    swatch: "oklch(0.645 0.22 16)",
-  },
+  { id: "azul", name: "Azul claro", tagline: "Oficial — limpo e profissional.", swatch: "#2563EB" },
+  { id: "verde", name: "Verde", tagline: "Tons de crescimento, calmos.", swatch: "#11833F" },
+  { id: "azul-escuro", name: "Azul escuro", tagline: "Sóbrio e corporativo.", swatch: "#142D59" },
+  { id: "vermelho", name: "Vermelho", tagline: "Forte e marcante.", swatch: "#991B1B" },
+  { id: "laranja", name: "Laranja", tagline: "Quente e acolhedor.", swatch: "#C25B15" },
+  { id: "preto", name: "Preto Premium", tagline: "Preto verdadeiro com destaque azul.", swatch: "#141414" },
 ];
 
 export function isThemeId(value: unknown): value is ThemeId {

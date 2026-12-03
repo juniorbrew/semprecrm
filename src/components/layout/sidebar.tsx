@@ -16,6 +16,8 @@ import {
   Crown,
   LogOut,
   MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   Shield,
   ShieldCheck,
@@ -25,10 +27,13 @@ import {
   X,
 } from "lucide-react";
 import type { AccountRole } from "@/lib/auth/roles";
+import { AppearanceMenu } from "@/components/layout/appearance-menu";
+import { SidebarNav } from "@/components/layout/sidebar-nav";
+import type { ThemeId } from "@/lib/themes";
+import type { NavItem } from "@/components/layout/nav-config";
 import {
   activeInboxShortcut,
   INBOX_SHORTCUTS,
-  isNavActive,
   NAV_COPY,
   NAV_ITEMS,
   navGroups,
@@ -103,9 +108,26 @@ interface SidebarProps {
   /** Controlled on mobile by the Header's hamburger button. Ignored on lg+. */
   open?: boolean;
   onClose?: () => void;
+  /** Icons-only sidebar (lg+ only). */
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
+  /** `<account>:<user>` whose saved color the appearance menu edits. */
+  themeOwner?: string | null;
+  savedTheme?: ThemeId | null;
+  onSavedThemeChange?: () => void;
 }
 
-export function Sidebar({ open = false, onClose }: SidebarProps) {
+export function Sidebar({
+  open = false,
+  onClose,
+  collapsed: collapsedProp = false,
+  onToggleCollapsed,
+  themeOwner = null,
+  savedTheme = null,
+  onSavedThemeChange = () => {},
+}: SidebarProps) {
+  // The mobile drawer is always full width.
+  const collapsed = collapsedProp && !open;
   const pathname = usePathname();
   const { t, language } = useLanguage();
   const navCopy = NAV_COPY[language] ?? NAV_COPY["pt-BR"];
@@ -130,6 +152,68 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   // tab / Radar / counts they mirror).
   const inboxNav = useInboxNav();
   const activeShortcut = activeInboxShortcut(inboxNav);
+
+  // Count pills of a nav row — same rules as before the flyout menu.
+  const renderBadges = (item: NavItem) => {
+    const pill = (count: number, label: string, tone: string, testId?: string) => (
+      <span data-testid={testId} aria-label={`${count} ${label}`} title={`${count} ${label}`} className={cn(PILL, tone)}>
+        {count > 99 ? "99+" : count}
+      </span>
+    );
+    if (item.href === "/tasks" && overdueTasks > 0)
+      return pill(overdueTasks, t(overdueTasks === 1 ? "task past due" : "tasks past due"), "bg-white/15 text-current");
+    if (item.href === "/chat" && chatUnread > 0)
+      return pill(chatUnread, t(chatUnread === 1 ? "unread message" : "unread messages"), "bg-[var(--th-highlight)] text-[#0b1220]");
+    if (item.href === "/agenda" && upcomingEvents > 0)
+      return pill(upcomingEvents, t(upcomingEvents === 1 ? "appointment in the next 2 h" : "appointments in the next 2 h"), "bg-white/15 text-current");
+    if (item.href === "/inbox" && totalUnread > 0)
+      return pill(totalUnread, t(totalUnread === 1 ? "unread conversation" : "unread conversations"), "bg-[var(--th-highlight)] text-[#0b1220]", "nav-inbox-unread");
+    return null;
+  };
+
+  // Inbox shortcuts under the active Caixa de entrada row.
+  const renderInboxShortcuts = (item: NavItem) => {
+    if (item.href !== "/inbox") return null;
+    return (
+      <ul
+        aria-label={navCopy.inboxViews}
+        data-no-translate
+        className="mb-1 ml-[19px] mt-0.5 flex flex-col gap-px border-l border-[var(--nav-border)] pl-2.5"
+      >
+        {INBOX_SHORTCUTS.map((shortcut) => {
+          const current = activeShortcut === shortcut.id;
+          const count = inboxNav?.counts ? shortcut.count(inboxNav.counts) : 0;
+          return (
+            <li key={shortcut.id}>
+              <Link
+                href={shortcut.href}
+                scroll={false}
+                // Same pathname: the route-change effect won't close the drawer.
+                onClick={onClose}
+                aria-current={current ? "true" : undefined}
+                className={cn(
+                  "flex items-center gap-2 rounded-md px-2.5 py-2 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-white/70 lg:py-[5px]",
+                  current
+                    ? "bg-[var(--nav-hover)] font-medium text-[var(--nav-fg)]"
+                    : "text-[var(--nav-fg-muted)] hover:bg-[var(--nav-hover)] hover:text-[var(--nav-fg)]",
+                )}
+              >
+                <span className="flex-1">{navCopy.shortcuts[shortcut.id]}</span>
+                {count > 0 ? (
+                  <span
+                    data-testid={`inbox-shortcut-count-${shortcut.id}`}
+                    className={cn(PILL, shortcut.alert ? "bg-destructive text-white" : "bg-white/15 text-current")}
+                  >
+                    {count > 99 ? "99+" : count}
+                  </span>
+                ) : null}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
   // The logo link should never point at a hidden module.
   const homeHref =
     entitlementsReady && !modules.dashboard ? "/inbox" : "/dashboard";
@@ -190,20 +274,29 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
       <aside
         className={cn(
           // Mobile: fixed drawer that slides in from the left.
-          "fixed inset-y-0 left-0 z-40 flex h-full w-64 flex-col border-r border-border bg-card",
+          "app-nav fixed inset-y-0 left-0 z-40 flex h-full w-64 flex-col",
           "transition-transform duration-200 ease-out will-change-transform",
           open ? "translate-x-0" : "-translate-x-full",
           // Desktop: static, always visible — reset all the mobile framing.
-          "lg:static lg:z-0 lg:w-60 lg:translate-x-0 lg:transition-none",
+          "lg:static lg:z-0 lg:translate-x-0 lg:transition-[width] lg:duration-150",
+          collapsed ? "lg:w-[68px]" : "lg:w-60",
         )}
         aria-label={t("Main navigation")}
       >
         {/* Logo row. On mobile we put a close button here; on desktop the
             close button is hidden since the sidebar is always-visible. */}
-        <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-5 pt-2">
-          <Link
-            href={homeHref}
-            className="flex min-w-0 items-center gap-2.5 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        <div
+          className={cn(
+            "flex h-14 shrink-0 items-center gap-1 pt-2",
+            collapsed ? "justify-center px-2" : "justify-between px-3",
+          )}
+        >
+          <AppearanceMenu
+            owner={themeOwner}
+            savedTheme={savedTheme}
+            onSavedThemeChange={onSavedThemeChange}
+            homeHref={homeHref}
+            collapsed={collapsed}
           >
             {branding.logo_url ? (
               // eslint-disable-next-line @next/next/no-img-element -- remote, user-uploaded; no fixed dimensions
@@ -213,175 +306,60 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
                 className="size-[30px] shrink-0 rounded-[10px] object-contain"
               />
             ) : (
-              <div className="flex size-[30px] shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground shadow-[0_0_22px_-3px_var(--primary)]">
+              <span className="flex size-[30px] shrink-0 items-center justify-center rounded-[10px] bg-white/15 text-white ring-1 ring-white/20">
                 <MessageSquare className="size-4" />
-              </div>
+              </span>
             )}
-            <span
-              className="truncate text-base font-extrabold tracking-[-0.01em] text-foreground"
-              title={branding.app_name}
+            {collapsed ? null : (
+              <span
+                className="truncate text-base font-extrabold tracking-[-0.01em]"
+                title={branding.app_name}
+              >
+                {branding.app_name}
+              </span>
+            )}
+          </AppearanceMenu>
+          {collapsed ? null : (
+            <button
+              type="button"
+              onClick={onToggleCollapsed}
+              aria-label="Recolher menu"
+              title="Recolher menu"
+              className="hidden size-8 shrink-0 items-center justify-center rounded-md text-[var(--nav-fg-muted)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--nav-fg)] lg:flex"
             >
-              {branding.app_name}
-            </span>
-          </Link>
+              <PanelLeftClose className="size-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
             aria-label="Fechar menu"
-            className="flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground lg:hidden"
+            className="flex h-9 w-9 items-center justify-center rounded-md text-[var(--nav-fg-muted)] hover:bg-[var(--nav-hover)] hover:text-[var(--nav-fg)] lg:hidden"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
+        {collapsed ? (
+          <button
+            type="button"
+            onClick={onToggleCollapsed}
+            aria-label="Expandir menu"
+            title="Expandir menu"
+            className="mx-auto mb-1 hidden size-8 shrink-0 items-center justify-center rounded-md text-[var(--nav-fg-muted)] transition-colors hover:bg-[var(--nav-hover)] hover:text-[var(--nav-fg)] lg:flex"
+          >
+            <PanelLeftOpen className="size-4" />
+          </button>
+        ) : null}
 
-        {/* Main navigation: an unlabelled top row (Painel), then labelled
-            sections. Section titles use the brand colour; the active row
-            gets a brand tint + a 2px inset accent (docs/design-principles). */}
-        <nav className="flex-1 overflow-y-auto px-3 pb-3 pt-1">
-          {groups.map((group) => {
-            const headingId = group.section ? `nav-section-${group.section}` : undefined;
-            return (
-              <div
-                key={group.section ?? "top"}
-                role={group.section ? "group" : undefined}
-                aria-labelledby={headingId}
-              >
-                {group.section ? (
-                  <p
-                    id={headingId}
-                    data-no-translate
-                    className="px-2.5 pb-[5px] pt-3.5 text-[10.5px] font-bold uppercase tracking-[0.08em] text-primary"
-                  >
-                    {navCopy.sections[group.section]}
-                  </p>
-                ) : null}
-                <ul className="flex flex-col gap-0.5">
-                  {group.items.map((item) => {
-                    const isActive = isNavActive(pathname, item.href);
-                    const isInbox = item.href === "/inbox";
-
-                    const showUnreadBadge = isInbox && totalUnread > 0;
-                    const showOverdueBadge = item.href === "/tasks" && overdueTasks > 0;
-                    const showChatBadge = item.href === "/chat" && chatUnread > 0;
-                    const showAgendaBadge = item.href === "/agenda" && upcomingEvents > 0;
-
-                    return (
-                      <li key={item.href}>
-                        <Link
-                          href={item.href}
-                          aria-current={isActive ? "page" : undefined}
-                          className={cn(
-                            // Taller on mobile so fingers can hit the row reliably (≥44px).
-                            "flex items-center gap-[11px] rounded-[calc(var(--radius)-2px)] px-2.5 py-2.5 text-sm font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 lg:py-2",
-                            isActive
-                              ? "bg-primary/13 font-semibold text-foreground shadow-[inset_2px_0_0_var(--primary)]"
-                              : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                          )}
-                        >
-                          <item.icon
-                            className={cn("size-4 shrink-0", isActive ? "text-primary" : "opacity-70")}
-                          />
-                          <span className="flex-1">{item.label}</span>
-                          {item.beta && (
-                            <span
-                              aria-label="Recurso beta"
-                              className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-300"
-                            >
-                              Beta
-                            </span>
-                          )}
-                          {showOverdueBadge && (
-                            <span
-                              aria-label={`${overdueTasks} ${t(overdueTasks === 1 ? "task past due" : "tasks past due")}`}
-                              title={`${overdueTasks} ${t(overdueTasks === 1 ? "task past due" : "tasks past due")}`}
-                              className={cn(PILL, "bg-muted text-muted-foreground")}
-                            >
-                              {overdueTasks > 99 ? "99+" : overdueTasks}
-                            </span>
-                          )}
-                          {showChatBadge && (
-                            <span
-                              aria-label={`${chatUnread} ${t(chatUnread === 1 ? "unread message" : "unread messages")}`}
-                              title={`${chatUnread} ${t(chatUnread === 1 ? "unread message" : "unread messages")}`}
-                              className={cn(PILL, "bg-primary text-primary-foreground")}
-                            >
-                              {chatUnread > 99 ? "99+" : chatUnread}
-                            </span>
-                          )}
-                          {showAgendaBadge && (
-                            <span
-                              aria-label={`${upcomingEvents} ${t(upcomingEvents === 1 ? "appointment in the next 2 h" : "appointments in the next 2 h")}`}
-                              title={`${upcomingEvents} ${t(upcomingEvents === 1 ? "appointment in the next 2 h" : "appointments in the next 2 h")}`}
-                              className={cn(PILL, "bg-muted text-muted-foreground")}
-                            >
-                              {upcomingEvents > 99 ? "99+" : upcomingEvents}
-                            </span>
-                          )}
-                          {showUnreadBadge && (
-                            <span
-                              data-testid="nav-inbox-unread"
-                              aria-label={`${totalUnread} ${t(totalUnread === 1 ? "unread conversation" : "unread conversations")}`}
-                              title={`${totalUnread} ${t(totalUnread === 1 ? "unread conversation" : "unread conversations")}`}
-                              className={cn(PILL, "bg-primary text-primary-foreground")}
-                            >
-                              {totalUnread > 99 ? "99+" : totalUnread}
-                            </span>
-                          )}
-                        </Link>
-                        {isInbox && isActive ? (
-                          <ul
-                            aria-label={navCopy.inboxViews}
-                            data-no-translate
-                            className="mb-1 ml-[19px] mt-0.5 flex flex-col gap-px border-l border-border pl-2.5"
-                          >
-                            {INBOX_SHORTCUTS.map((shortcut) => {
-                              const current = activeShortcut === shortcut.id;
-                              const count = inboxNav?.counts ? shortcut.count(inboxNav.counts) : 0;
-                              return (
-                                <li key={shortcut.id}>
-                                  <Link
-                                    href={shortcut.href}
-                                    scroll={false}
-                                    // Same pathname: the route-change effect won't close the drawer.
-                                    onClick={onClose}
-                                    aria-current={current ? "true" : undefined}
-                                    className={cn(
-                                      "flex items-center gap-2 rounded-[calc(var(--radius)-2px)] px-2.5 py-2 text-[13px] outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 lg:py-[5px]",
-                                      current
-                                        ? "bg-muted font-medium text-foreground"
-                                        : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                                    )}
-                                  >
-                                    <span className="flex-1">{navCopy.shortcuts[shortcut.id]}</span>
-                                    {count > 0 ? (
-                                      <span
-                                        data-testid={`inbox-shortcut-count-${shortcut.id}`}
-                                        className={cn(
-                                          PILL,
-                                          shortcut.alert
-                                            ? "bg-destructive text-white"
-                                            : current
-                                              ? "bg-background text-muted-foreground"
-                                              : "bg-muted text-muted-foreground",
-                                        )}
-                                      >
-                                        {count > 99 ? "99+" : count}
-                                      </span>
-                                    ) : null}
-                                  </Link>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            );
-          })}
-        </nav>
+        <SidebarNav
+          groups={groups}
+          pathname={pathname}
+          sectionLabels={navCopy.sections}
+          collapsed={collapsed}
+          renderBadges={renderBadges}
+          renderActiveExtra={renderInboxShortcuts}
+          onNavigate={onClose}
+        />
 
         {/* User section */}
         <div className="shrink-0 p-3 pt-1">
@@ -391,8 +369,8 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
               match, so we hide it to avoid duplicating the user name
               below; for renamed or shared accounts it tells the user
               which account they're acting in. */}
-          {showAccountStrip && account?.name ? (
-            <div className="mb-2 flex items-center gap-2 px-3 text-xs text-muted-foreground">
+          {showAccountStrip && account?.name && !collapsed ? (
+            <div className="mb-2 flex items-center gap-2 px-3 text-xs text-[var(--nav-fg-muted)]">
               <UsersRound className="size-3.5 shrink-0" />
               {/* `title=` exposes the full name on hover when it
                   gets truncated (long account names + narrow
@@ -423,7 +401,10 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
           <DropdownMenu>
             <DropdownMenuTrigger
               title={profile?.email ?? undefined}
-              className="flex w-full items-center gap-2.5 rounded-[14px] border border-border p-2.5 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:bg-muted/60"
+              className={cn(
+                "flex w-full items-center gap-2.5 rounded-[14px] border border-[var(--nav-border)] p-2.5 text-left text-[var(--nav-fg)] outline-none transition-colors hover:bg-[var(--nav-hover)] focus-visible:ring-2 focus-visible:ring-white/70 data-popup-open:bg-[var(--nav-hover)]",
+                collapsed && "justify-center border-transparent p-1.5",
+              )}
             >
               <span className="relative shrink-0">
                 <Avatar className="size-8">
@@ -433,20 +414,20 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
                       alt={profile.full_name ?? "Avatar"}
                     />
                   ) : null}
-                  <AvatarFallback className="bg-primary text-[11px] font-bold text-primary-foreground">
+                  <AvatarFallback className="bg-white/20 text-[11px] font-bold text-white">
                     {initials(profile?.full_name, profile?.email)}
                   </AvatarFallback>
                 </Avatar>
                 <AvailabilityDot
                   availability={profile?.availability}
-                  className="absolute -bottom-0.5 -right-0.5 ring-card"
+                  className="absolute -bottom-0.5 -right-0.5 ring-[var(--th-grad-to)]"
                 />
               </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-bold text-foreground">
+              <span className={cn("min-w-0 flex-1", collapsed && "sr-only")}>
+                <span className="block truncate text-sm font-bold">
                   {profile?.full_name ?? "Usuário"}
                 </span>
-                <span className="block truncate text-xs text-muted-foreground">
+                <span className="block truncate text-xs text-[var(--nav-fg-muted)]">
                   {profile?.availability === "away" ? t("Away") : t("Available")}
                 </span>
               </span>
