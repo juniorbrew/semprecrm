@@ -114,7 +114,6 @@ interface SidebarProps {
   /** `<account>:<user>` whose saved color the appearance menu edits. */
   themeOwner?: string | null;
   savedTheme?: ThemeId | null;
-  onSavedThemeChange?: () => void;
 }
 
 export function Sidebar({
@@ -124,7 +123,6 @@ export function Sidebar({
   onToggleCollapsed,
   themeOwner = null,
   savedTheme = null,
-  onSavedThemeChange = () => {},
 }: SidebarProps) {
   // The mobile drawer is always full width.
   const collapsed = collapsedProp && !open;
@@ -294,7 +292,6 @@ export function Sidebar({
           <AppearanceMenu
             owner={themeOwner}
             savedTheme={savedTheme}
-            onSavedThemeChange={onSavedThemeChange}
             homeHref={homeHref}
             collapsed={collapsed}
           >

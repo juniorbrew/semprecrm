@@ -20,6 +20,7 @@ import {
   type NavItem,
   type NavSectionId,
 } from "@/components/layout/nav-config";
+import { confirmDiscardChanges } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
 
 /** Delay before a hover opens a panel (crossing the menu opens nothing). */
@@ -221,7 +222,12 @@ export function SidebarNav({
           aria-current={isActive ? "page" : undefined}
           title={opts.iconOnly ? item.label : undefined}
           aria-label={opts.iconOnly ? item.label : undefined}
-          onClick={() => {
+          onClick={(event) => {
+            const newWindow = event.ctrlKey || event.metaKey || event.shiftKey;
+            if (!newWindow && !isActive && !confirmDiscardChanges()) {
+              event.preventDefault();
+              return;
+            }
             if (opts.inPanel) closeFlyout();
             onNavigate?.();
           }}

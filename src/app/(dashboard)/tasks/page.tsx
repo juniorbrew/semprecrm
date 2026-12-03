@@ -2,13 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Plus } from "lucide-react";
+import { CheckSquare, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { useCan } from "@/hooks/use-can";
 import { useLanguage } from "@/hooks/use-language";
+import { PageHero } from "@/components/layout/page-hero";
+import { NAV_COPY } from "@/components/layout/nav-config";
 import {
   applyTaskFilters,
   completeTask,
@@ -232,21 +234,23 @@ export default function TasksPage() {
   return (
     <div className="space-y-4 board-fit:flex board-fit:h-full board-fit:flex-col">
       {/* Header: title + neutral count, density, one filled action. */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">{copy.title}</h1>
-        <span
-          className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold tabular-nums text-muted-foreground"
-          title={`${counts.open} ${counts.open === 1 ? t("open task") : t("open tasks")}`}
-        >
-          {counts.open}
-        </span>
-        {counts.overdue > 0 && (
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400">
-            <span aria-hidden className="size-1.5 rounded-full bg-red-500" />
-            {copy.overdue(counts.overdue)}
-          </span>
-        )}
-        <div className="ml-auto flex items-center gap-1.5">
+      <PageHero
+        icon={CheckSquare}
+        section={(NAV_COPY[language] ?? NAV_COPY["pt-BR"]).sections.work}
+        title={copy.title}
+        count={counts.open}
+        keepZeroCount
+        countTitle={`${counts.open} ${counts.open === 1 ? t("open task") : t("open tasks")}`}
+        description={language === "pt-BR"
+            ? "Suas tarefas e as da equipe, com prazos e responsáveis."
+            : "Your tasks and your team's, with due dates and owners."}
+        actions={<>
+          {counts.overdue > 0 && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400">
+              <span aria-hidden className="size-1.5 rounded-full bg-red-500" />
+              {copy.overdue(counts.overdue)}
+            </span>
+          )}
           <DensityToggle density={density} onToggle={toggleDensity} label={copy.compact} />
           <GatedButton
             canAct={canWrite}
@@ -257,8 +261,8 @@ export default function TasksPage() {
             <Plus className="mr-1 size-4" />
             {t("New task")}
           </GatedButton>
-        </div>
-      </div>
+        </>}
+      />
 
       <TaskFilters
         filters={filters}

@@ -14,6 +14,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight, List, X } from "lucide-react";
 
 import { isNavActive, type NavItem } from "@/components/layout/nav-config";
+import { confirmDiscardChanges } from "@/lib/unsaved-changes";
 import { cn } from "@/lib/utils";
 import {
   neighborAfterClose,
@@ -138,6 +139,7 @@ export function WorkTabs({
   }, [scrollKey, pathname]);
 
   const go = (key: string) => {
+    if (key !== activeKey && !confirmDiscardChanges()) return;
     const tab = tabs.find((t) => t.key === key);
     router.push(tab?.href ?? key);
   };
@@ -145,6 +147,8 @@ export function WorkTabs({
   const closeKeys = (keys: string[]) => {
     if (!keys.length) return;
     const drop = new Set(keys);
+    // Closing the open screen leaves it: ask first if it has unsaved edits.
+    if (activeKey && drop.has(activeKey) && !confirmDiscardChanges()) return;
     keys.forEach((key) =>
       scrollByTab.current.forEach((_, id) => {
         if (id.startsWith(`${key}|`)) scrollByTab.current.delete(id);

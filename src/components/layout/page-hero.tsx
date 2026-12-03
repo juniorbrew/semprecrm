@@ -13,6 +13,8 @@ export function PageHero({
   description,
   section,
   count,
+  countTitle,
+  keepZeroCount = false,
   actions,
   className,
 }: {
@@ -23,6 +25,10 @@ export function PageHero({
   section?: string;
   /** Small count chip next to the title. */
   count?: number;
+  /** Tooltip of the count chip (e.g. "3 open tasks"). */
+  countTitle?: string;
+  /** Show the chip even at 0 (by default 0 hides it). */
+  keepZeroCount?: boolean;
   actions?: ReactNode;
   className?: string;
 }) {
@@ -39,8 +45,8 @@ export function PageHero({
         ) : null}
         <div className="flex items-center gap-2">
           <h1 className="truncate text-xl font-bold tracking-tight text-foreground">{title}</h1>
-          {count !== undefined && count > 0 ? (
-            <span className="rounded-full bg-primary-soft px-2 py-0.5 text-[11px] font-bold tabular-nums text-primary-readable">
+          {count !== undefined && (count > 0 || keepZeroCount) ? (
+            <span title={countTitle} className="rounded-full bg-primary-soft px-2 py-0.5 text-[11px] font-bold tabular-nums text-primary-readable">
               {count}
             </span>
           ) : null}

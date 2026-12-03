@@ -33,8 +33,6 @@ interface AppearanceMenuProps {
   owner: string | null;
   /** Saved color (COR PADRÃO) of the owner; null = official default. */
   savedTheme: ThemeId | null;
-  /** Called after the saved color was written (the owner re-reads it). */
-  onSavedThemeChange: () => void;
   homeHref: string;
   /** The logo (icon + app name) that opens the menu. */
   children: ReactNode;
@@ -50,7 +48,6 @@ interface AppearanceMenuProps {
 export function AppearanceMenu({
   owner,
   savedTheme,
-  onSavedThemeChange,
   homeHref,
   children,
   collapsed = false,
@@ -61,14 +58,12 @@ export function AppearanceMenu({
   const saveCurrent = (checked: boolean) => {
     const next = checked ? theme : null;
     writeSavedTheme(owner, next);
-    onSavedThemeChange();
     // Saving makes it the color the next page load starts with.
     if (checked) setTheme(theme);
   };
 
   const restoreOfficial = () => {
     writeSavedTheme(owner, null);
-    onSavedThemeChange();
     setTheme(DEFAULT_THEME);
   };
 

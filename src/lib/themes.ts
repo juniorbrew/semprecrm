@@ -44,6 +44,8 @@ export function readSavedTheme(owner: string | null): ThemeId | null {
   }
 }
 
+const SAVED_EVENT = "wacrm:saved-theme";
+
 export function writeSavedTheme(owner: string | null, theme: ThemeId | null): void {
   if (!owner) return;
   try {
@@ -52,6 +54,17 @@ export function writeSavedTheme(owner: string | null, theme: ThemeId | null): vo
   } catch {
     // private browsing: the choice still applies for this tab
   }
+  window.dispatchEvent(new Event(SAVED_EVENT));
+}
+
+/** For useSyncExternalStore: saved color changed here or in another tab. */
+export function subscribeSavedTheme(onChange: () => void): () => void {
+  window.addEventListener(SAVED_EVENT, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(SAVED_EVENT, onChange);
+    window.removeEventListener("storage", onChange);
+  };
 }
 
 /**

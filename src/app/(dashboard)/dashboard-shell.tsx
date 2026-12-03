@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AuthProvider, useAuth, useEntitlements } from "@/hooks/use-auth";
 import { Sidebar } from "@/components/layout/sidebar";
@@ -21,7 +21,7 @@ import { getPageTitle } from "@/components/layout/header";
 import { WorkTabs } from "@/components/layout/work-tabs";
 import { NAV_ITEMS, isNavItemVisible } from "@/components/layout/nav-config";
 import { useTheme } from "@/hooks/use-theme";
-import { DEFAULT_THEME, readSavedTheme, type ThemeId } from "@/lib/themes";
+import { DEFAULT_THEME, readSavedTheme, subscribeSavedTheme, type ThemeId } from "@/lib/themes";
 import '@/lib/i18n-chunks/shell';
 import '@/lib/i18n-chunks/unmatched';
 
@@ -79,15 +79,11 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
   // signed-in owner changes, so one user's color never sticks to another.
   const themeOwner = user && account ? `${account.id}:${user.id}` : null;
   const { setTheme } = useTheme();
-  // Bumped by the appearance menu after it writes the saved color.
-  const [savedVersion, setSavedVersion] = useState(0);
-  const savedTheme = useMemo<ThemeId | null>(
+  const savedTheme = useSyncExternalStore<ThemeId | null>(
+    subscribeSavedTheme,
     () => readSavedTheme(themeOwner),
-    // savedVersion: re-read after the menu saves / restores.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [themeOwner, savedVersion],
+    () => null,
   );
-  const onSavedThemeChange = useCallback(() => setSavedVersion((v) => v + 1), []);
   useEffect(() => {
     if (!themeOwner) return;
     setTheme(readSavedTheme(themeOwner) ?? DEFAULT_THEME);
@@ -188,7 +184,6 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
           onToggleCollapsed={toggleNavCollapsed}
           themeOwner={themeOwner}
           savedTheme={savedTheme}
-          onSavedThemeChange={onSavedThemeChange}
         />
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           <Header
