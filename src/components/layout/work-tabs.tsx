@@ -376,6 +376,10 @@ export function WorkTabs({
           role="menu"
           aria-label={menu.key ? "Ações da aba" : "Abas abertas"}
           onKeyDown={onMenuKeyDown}
+          onBlur={(event) => {
+            // Tab / Shift+Tab out of the menu closes it.
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeMenu(false);
+          }}
           style={{ top: menu.top, left: menu.left }}
           className="fixed z-50 w-60 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
         >

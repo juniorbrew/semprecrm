@@ -24,16 +24,17 @@ export function confirmDiscardChanges(): boolean {
 
 function onBeforeUnload(event: BeforeUnloadEvent) {
   event.preventDefault(); // shows the browser's native "leave site?" prompt
+  // Older browsers only prompt when returnValue is set.
+  event.returnValue = "";
 }
 
 export function useUnsavedChanges(dirty: boolean): void {
   useEffect(() => {
     if (!dirty) return;
-    dirtyCount += 1;
-    window.addEventListener("beforeunload", onBeforeUnload);
+    // One shared listener: added on the first dirty screen, removed after the last.
+    if (dirtyCount++ === 0) window.addEventListener("beforeunload", onBeforeUnload);
     return () => {
-      dirtyCount -= 1;
-      window.removeEventListener("beforeunload", onBeforeUnload);
+      if (--dirtyCount === 0) window.removeEventListener("beforeunload", onBeforeUnload);
     };
   }, [dirty]);
 }

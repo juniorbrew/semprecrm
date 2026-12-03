@@ -102,6 +102,8 @@ export function SidebarNav({
   // Navigation or collapse toggle: any open panel goes away (derived, no effect).
   const flyout =
     flyoutState && flyoutState.path === pathname && flyoutState.collapsed === collapsed ? flyoutState : null;
+  // Route or collapse changed: forget the panel so it can't pop back later.
+  if (flyoutState && !flyout) setFlyout(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const timerRef = useRef<number | undefined>(undefined);
@@ -221,7 +223,6 @@ export function SidebarNav({
           href={item.href}
           aria-current={isActive ? "page" : undefined}
           title={opts.iconOnly ? item.label : undefined}
-          aria-label={opts.iconOnly ? item.label : undefined}
           onClick={(event) => {
             const newWindow = event.ctrlKey || event.metaKey || event.shiftKey;
             if (!newWindow && !isActive && !confirmDiscardChanges()) {
@@ -234,7 +235,7 @@ export function SidebarNav({
           data-active={isActive ? "true" : undefined}
           className={cn(
             ROW,
-            opts.iconOnly && "justify-center px-0",
+            opts.iconOnly && "relative justify-center px-0",
             opts.nested && "py-2 text-[13px] lg:py-[6px]",
             isActive
               ? "bg-[var(--nav-active-bg)] font-semibold text-[var(--nav-active-fg)] shadow-[var(--nav-active-glow)]"
@@ -242,7 +243,13 @@ export function SidebarNav({
           )}
         >
           <item.icon className={cn("size-[17px] shrink-0", !isActive && "opacity-85")} aria-hidden />
-          {opts.iconOnly ? null : (
+          {opts.iconOnly ? (
+            <>
+              <span className="sr-only">{item.label}</span>
+              {/* Counts stay visible (and read out) with the icons-only menu. */}
+              <span className="pointer-events-none absolute -right-1 -top-1 scale-[0.8]">{renderBadges(item)}</span>
+            </>
+          ) : (
             <>
               <span className="flex-1 truncate">{item.label}</span>
               {item.beta ? (
@@ -284,6 +291,8 @@ export function SidebarNav({
           const isOpen = !collapsed && expanded.has(section);
           const hasActive = section === activeSection;
           const panelOpen = flyout?.section === section;
+          // Icons-only: a dot tells that an item inside has a count (unread, overdue…).
+          const hiddenBadge = collapsed && group.items.some((item) => renderBadges(item) != null);
           const listId = `nav-section-${section}`;
           return (
             <div key={section} className={cn("mt-1", isOpen && "rounded-xl bg-[var(--nav-open)] pb-1")}>
@@ -291,7 +300,7 @@ export function SidebarNav({
                 type="button"
                 aria-expanded={collapsed ? panelOpen : isOpen}
                 aria-controls={collapsed ? undefined : listId}
-                aria-label={collapsed ? sectionLabels[section] : undefined}
+                aria-label={collapsed ? `${sectionLabels[section]}${hiddenBadge ? ", com novidades" : ""}` : undefined}
                 title={collapsed ? sectionLabels[section] : undefined}
                 data-section={section}
                 data-has-active={hasActive ? "true" : undefined}
@@ -301,7 +310,7 @@ export function SidebarNav({
                 className={cn(
                   ROW,
                   "text-[11.5px] font-bold uppercase tracking-[0.07em]",
-                  collapsed && "justify-center px-0",
+                  collapsed && "relative justify-center px-0",
                   hasActive && (collapsed || !isOpen)
                     ? "bg-[var(--nav-hover)] text-[var(--nav-fg)] shadow-[inset_3px_0_0_var(--nav-active-bg)]"
                     : "text-[var(--nav-section)] hover:bg-[var(--nav-hover)] hover:text-[var(--nav-fg)]",
@@ -309,6 +318,9 @@ export function SidebarNav({
                 )}
               >
                 <Icon className="size-[17px] shrink-0" aria-hidden />
+                {hiddenBadge ? (
+                  <span aria-hidden className="absolute right-3 top-1.5 size-2 rounded-full bg-[var(--th-highlight)]" />
+                ) : null}
                 {collapsed ? null : (
                   <>
                     <span className="flex-1 truncate text-left">{sectionLabels[section]}</span>

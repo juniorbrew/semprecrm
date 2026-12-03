@@ -129,7 +129,7 @@ export function AppearanceMenu({
                     title="Sua cor padrão"
                     className="rounded-full border border-primary/40 bg-primary-soft px-1.5 text-[9.5px] font-bold uppercase tracking-wider text-primary-readable"
                   >
-                    Padrão
+                    Padrão<span className="sr-only">, sua cor padrão</span>
                   </span>
                 ) : null}
               </DropdownMenuRadioItem>

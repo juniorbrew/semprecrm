@@ -21,7 +21,7 @@ import { getPageTitle } from "@/components/layout/header";
 import { WorkTabs } from "@/components/layout/work-tabs";
 import { NAV_ITEMS, isNavItemVisible } from "@/components/layout/nav-config";
 import { useTheme } from "@/hooks/use-theme";
-import { DEFAULT_THEME, readSavedTheme, subscribeSavedTheme, type ThemeId } from "@/lib/themes";
+import { DEFAULT_THEME, readSavedTheme, resolveSavedTheme, subscribeSavedTheme, type ThemeId } from "@/lib/themes";
 import '@/lib/i18n-chunks/shell';
 import '@/lib/i18n-chunks/unmatched';
 
@@ -86,7 +86,7 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
   );
   useEffect(() => {
     if (!themeOwner) return;
-    setTheme(readSavedTheme(themeOwner) ?? DEFAULT_THEME);
+    setTheme(resolveSavedTheme(themeOwner) ?? DEFAULT_THEME);
   }, [themeOwner, setTheme]);
 
   // Icons-only sidebar (lg+), remembered in this browser.

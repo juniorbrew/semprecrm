@@ -57,6 +57,30 @@ export function writeSavedTheme(owner: string | null, theme: ThemeId | null): vo
   window.dispatchEvent(new Event(SAVED_EVENT));
 }
 
+/**
+ * Saved color to apply for this owner. Before per-user colors existed the
+ * choice lived only in the device key: the first owner seen on this device
+ * (no per-user key at all yet) adopts it instead of losing it.
+ */
+export function resolveSavedTheme(owner: string): ThemeId | null {
+  const saved = readSavedTheme(owner);
+  if (saved) return saved;
+  try {
+    const legacy = localStorage.getItem(STORAGE_KEY);
+    let anyOwnerSaved = false;
+    for (let i = 0; i < localStorage.length && !anyOwnerSaved; i++) {
+      anyOwnerSaved = localStorage.key(i)?.startsWith(`${STORAGE_KEY}:`) ?? false;
+    }
+    if (!anyOwnerSaved && isThemeId(legacy) && legacy !== DEFAULT_THEME) {
+      writeSavedTheme(owner, legacy);
+      return legacy;
+    }
+  } catch {
+    // storage blocked: official default
+  }
+  return null;
+}
+
 /** For useSyncExternalStore: saved color changed here or in another tab. */
 export function subscribeSavedTheme(onChange: () => void): () => void {
   window.addEventListener(SAVED_EVENT, onChange);

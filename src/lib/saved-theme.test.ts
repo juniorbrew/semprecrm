@@ -70,3 +70,20 @@ describe("unsaved changes", () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 });
+
+describe("color chosen before per-user colors", () => {
+  it("the first user on the device keeps it; later users start official", async () => {
+    const { resolveSavedTheme } = await import("./themes");
+    localStorage.setItem("wacrm.theme", "vermelho");
+    expect(resolveSavedTheme("acc1:u1")).toBe("vermelho");
+    expect(readSavedTheme("acc1:u1")).toBe("vermelho");
+    expect(resolveSavedTheme("acc1:u2")).toBeNull();
+  });
+
+  it("the official default is not turned into a saved color", async () => {
+    const { resolveSavedTheme } = await import("./themes");
+    localStorage.setItem("wacrm.theme", "azul");
+    expect(resolveSavedTheme("acc1:u1")).toBeNull();
+    expect(localStorage.length).toBe(1);
+  });
+});
