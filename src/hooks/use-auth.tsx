@@ -26,6 +26,7 @@ import {
   type PlanAccountFields,
 } from '@/lib/plans';
 import { parseAccountPreferences } from '@/lib/account-preferences';
+import { clearAllStoredTabs } from '@/lib/work-tabs';
 import { normalizeAssignedPlan } from '@/lib/plan-catalog';
 import type { PersonType } from '@/lib/br/documents';
 import { parseBranding, type Branding } from '@/lib/branding';
@@ -434,6 +435,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     const supabase = createClient();
     await supabase.auth.signOut();
+    // Open work tabs belong to the session that just ended.
+    clearAllStoredTabs();
     setUser(null);
     setProfile(null);
     setAccount(null);
