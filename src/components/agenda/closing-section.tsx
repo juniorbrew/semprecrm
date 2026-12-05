@@ -47,6 +47,8 @@ interface Info {
 interface ItemDraft {
   label: string;
   price: string;
+  /** The line the package session pays (R$ 0): sent as "package": true, which the database requires with a session. */
+  pkg?: boolean;
 }
 interface PayDraft {
   method: PaymentMethod;
@@ -82,6 +84,8 @@ export function ClosingSection({
   const [discount, setDiscount] = useState("");
   const [pays, setPays] = useState<PayDraft[]>([]);
   const [usePackage, setUsePackage] = useState(false);
+  // The service line as the person had it before the session took it over (restored when the session is turned off).
+  const lineBeforeSession = useRef<ItemDraft | null>(null);
   const touchedPays = useRef(false);
 
   /** True when the screen now shows what the server has. A failed reload keeps what is on screen (never hides it). */
@@ -104,7 +108,7 @@ export function ClosingSection({
   const deposit = info?.deposit?.status === "paid" ? info.deposit.cents : 0;
   // Memoised apart: the "payment follows the total" effect below must not re-run when only the payments change.
   const itemCents = useMemo(() => items.map((i) => fieldCents(i.price, false)), [items]);
-  const itemsBody = useMemo(() => items.map((i, k) => ({ label: i.label.trim(), cents: itemCents[k] ?? 0 })), [items, itemCents]);
+  const itemsBody = useMemo(() => items.map((i, k) => ({ label: i.label.trim(), cents: itemCents[k] ?? 0, ...(i.pkg ? { package: true } : {}) })), [items, itemCents]);
   const discountParsed = fieldCents(discount, true);
   const discountCents = discountParsed ?? 0;
   const payCents = pays.map((p) => fieldCents(p.amount, false));
@@ -149,21 +153,29 @@ export function ClosingSection({
     setDiscount("");
     setPays([]);
     setUsePackage(false);
+    lineBeforeSession.current = null;
     setError(null);
     setOpen(true);
   };
 
-  /** Using a session: the service line is paid by the package (R$ 0); unchecking brings the service price back. */
+  /**
+   * Using a session: the service line is paid by the package (R$ 0, marked). What the person typed is kept and comes back when
+   * the session is turned off; a line they edited is never replaced by the catalog price.
+   */
   const toggleSession = (on: boolean) => {
     touchedPays.current = false;
     setUsePackage(on);
-    const name = info.service?.name ?? t("Service");
     setItems((list) =>
-      list.map((x, k) =>
-        k === 0
-          ? { label: on ? `${name} (${t("package")})` : name, price: on ? "0,00" : info.service?.price_cents != null ? toInput(info.service.price_cents) : "" }
-          : x,
-      ),
+      list.map((x, k) => {
+        if (k !== 0) return x;
+        if (on) {
+          lineBeforeSession.current = x;
+          return { label: `${x.label.trim() || info.service?.name || t("Service")} (${t("package")})`, price: "0,00", pkg: true };
+        }
+        const before = lineBeforeSession.current;
+        lineBeforeSession.current = null;
+        return before ?? { label: x.label.replace(` (${t("package")})`, ""), price: x.price };
+      }),
     );
   };
 
@@ -320,7 +332,12 @@ export function ClosingSection({
             void close();
           }}
         >
-          {info.packages?.[0] && (
+          {info.packages?.[0] && info.deposit?.status === "paid" && (
+            <p className="text-xs text-muted-foreground" data-testid="package-blocked">
+              {t("Deposit already paid on this appointment — the package session cannot be used here")}
+            </p>
+          )}
+          {info.packages?.[0] && info.deposit?.status !== "paid" && (
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={usePackage} onChange={(e) => toggleSession(e.target.checked)} className="size-4" data-testid="use-package" />
               <span>

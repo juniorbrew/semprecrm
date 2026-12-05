@@ -190,7 +190,7 @@ CREATE FUNCTION pg_temp.item(contact uuid, svc uuid) RETURNS uuid LANGUAGE sql A
 CREATE FUNCTION pg_temp.close_with(lbl text, actor text, item uuid) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   PERFORM public.booking_close_appointment((SELECT acc_a FROM t), pg_temp.ev(lbl), pg_temp.actor(actor),
-    '[{"label":"Corte (pacote)","cents":0}]', 0, '[]', CASE WHEN item IS NULL THEN '{}'::uuid[] ELSE ARRAY[item] END);
+    '[{"label":"Corte (pacote)","cents":0,"package":true}]', 0, '[]', CASE WHEN item IS NULL THEN '{}'::uuid[] ELSE ARRAY[item] END);
 END $$;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pg_temp TO PUBLIC;
 
@@ -208,7 +208,7 @@ SELECT pg_temp.assert_true((SELECT base_cents = 3000 FROM booking_commission_lin
 RESET ROLE;
 -- a paid line next to a session (a free extra at R$ 10): the base adds up (1000 + 3000)
 SET LOCAL ROLE service_role;
-SELECT pg_temp.ok(format($q$SELECT booking_close_appointment(%L, %L, pg_temp.actor('a3'), '[{"label":"Corte (pacote)","cents":0},{"label":"Gel","cents":1000}]', 0, '[{"method":"cash","cents":1000}]', ARRAY[%L]::uuid[])$q$, (SELECT acc_a FROM t), pg_temp.ev('u2'), pg_temp.item((SELECT c1 FROM t), (SELECT svc1 FROM t))), 'session plus a paid extra');
+SELECT pg_temp.ok(format($q$SELECT booking_close_appointment(%L, %L, pg_temp.actor('a3'), '[{"label":"Corte (pacote)","cents":0,"package":true},{"label":"Gel","cents":1000}]', 0, '[{"method":"cash","cents":1000}]', ARRAY[%L]::uuid[])$q$, (SELECT acc_a FROM t), pg_temp.ev('u2'), pg_temp.item((SELECT c1 FROM t), (SELECT svc1 FROM t))), 'session plus a paid extra');
 RESET ROLE;
 SELECT pg_temp.assert_eq((SELECT commission_cents FROM booking_closings WHERE event_id = pg_temp.ev('u2')), 400, 'commission on 1000 + 3000');
 SELECT pg_temp.assert_eq((SELECT used FROM booking_client_package_items WHERE id = pg_temp.item((SELECT c1 FROM t), (SELECT svc1 FROM t))), 2, 'two sessions used');
@@ -228,6 +228,23 @@ SELECT pg_temp.fails(format($q$SELECT booking_close_appointment(%L, %L, pg_temp.
 SELECT pg_temp.fails(format($q$SELECT pg_temp.close_with('u4', 'a4', %L)$q$, pg_temp.item((SELECT c1 FROM t), (SELECT svc1 FROM t))), '42501', 'a viewer cannot close');
 RESET ROLE;
 SELECT pg_temp.assert_eq((SELECT used FROM booking_client_package_items WHERE id = pg_temp.item((SELECT c1 FROM t), (SELECT svc1 FROM t))), 2, 'the refusals spent nothing');
+
+-- the session must pay the service: the covered service is never charged on the same bill
+SET LOCAL ROLE service_role;
+SELECT pg_temp.fails(format($q$SELECT booking_close_appointment(%L, %L, pg_temp.actor('a3'), '[{"label":"Corte","cents":4000,"package":true}]', 0, '[{"method":"cash","cents":4000}]', ARRAY[%L]::uuid[])$q$, (SELECT acc_a FROM t), pg_temp.ev('u4'), pg_temp.item((SELECT c1 FROM t), (SELECT svc1 FROM t))), 'AG024', 'the marked session line must cost R$ 0');
+SELECT pg_temp.fails(format($q$SELECT booking_close_appointment(%L, %L, pg_temp.actor('a3'), '[{"label":"Corte (pacote)","cents":0,"package":true},{"label":" corte ","cents":4000}]', 0, '[{"method":"cash","cents":4000}]', ARRAY[%L]::uuid[])$q$, (SELECT acc_a FROM t), pg_temp.ev('u4'), pg_temp.item((SELECT c1 FROM t), (SELECT svc1 FROM t))), 'AG024', 'a session plus the service charged by name is refused (full price)');
+SELECT pg_temp.fails(format($q$SELECT booking_close_appointment(%L, %L, pg_temp.actor('a3'), '[{"label":"Outro nome","cents":0}]', 0, '[]', ARRAY[%L]::uuid[])$q$, (SELECT acc_a FROM t), pg_temp.ev('u4'), pg_temp.item((SELECT c1 FROM t), (SELECT svc1 FROM t))), 'AG024', 'a session without the marked line is refused');
+SELECT pg_temp.fails(format($q$SELECT booking_close_appointment(%L, %L, pg_temp.actor('a3'), '[{"label":"Corte","cents":0,"package":true}]', 0, '[]')$q$, (SELECT acc_a FROM t), pg_temp.ev('u4')), 'AG024', 'a marked line without a session is refused');
+RESET ROLE;
+SELECT pg_temp.assert_eq((SELECT used FROM booking_client_package_items WHERE id = pg_temp.item((SELECT c1 FROM t), (SELECT svc1 FROM t))), 2, 'the refused bills spent nothing');
+
+-- a PAID deposit and a session do not mix (the deposit wins): the bill cannot use the session
+INSERT INTO booking_deposits(account_id, event_id, contact_id, asaas_payment_id, asaas_customer_id, cents, status, expires_at, paid_at)
+  SELECT acc_a, pg_temp.ev('u5'), c1, 'pay_u5', 'cus_a', 1000, 'paid', now(), now() FROM t;
+SET LOCAL ROLE service_role;
+SELECT pg_temp.fails(format($q$SELECT pg_temp.close_with('u5', 'a3', %L)$q$, pg_temp.item((SELECT c1 FROM t), (SELECT svc1 FROM t))), 'AG025', 'a paid deposit refuses the session');
+RESET ROLE;
+DELETE FROM booking_deposits WHERE asaas_payment_id = 'pay_u5';
 
 -- B's owner cannot use A's session (his role is checked in HIS account)
 SET LOCAL ROLE service_role;
@@ -301,6 +318,8 @@ RESET ROLE;
 SELECT pg_temp.assert_true((SELECT (j->>'packages_counter_count')::int = 2 AND (j->>'packages_counter_cents')::int = 60000 FROM sum1), 'the cash register lists the counter sales (2, R$ 600) and skips the cancelled one');
 SELECT pg_temp.assert_true((SELECT (j->>'cash_cents')::int = 40000 AND (j->>'card_cents')::int = 20000 AND (j->>'pix_cents')::int = 4000 FROM sum1), 'counter sales join the payment methods (cash 400, card 200; pix 40 is the bill u3; the reopened u2 is out)');
 SELECT pg_temp.assert_true((SELECT (j->>'packages_pix_count')::int = 0 FROM sum1), 'no Pix online package yet');
+-- the methods add up to total_cents PLUS the counter package sales (total_cents is the bills only)
+SELECT pg_temp.assert_true((SELECT (j->>'cash_cents')::int + (j->>'card_cents')::int + (j->>'pix_cents')::int + (j->>'other_cents')::int = (j->>'total_cents')::int + (j->>'packages_counter_cents')::int FROM sum1), 'sum of methods = total_cents + packages_counter_cents');
 
 -- a Pix online package: needs the company's Asaas connection (version 0 in these fixtures)
 INSERT INTO booking_payment_settings(account_id, asaas_env, asaas_key_enc, webhook_token_hash, webhook_path_id)
@@ -340,6 +359,15 @@ SELECT pg_temp.assert_true((SELECT booking_package_void_pending((SELECT acc_a FR
 SELECT pg_temp.assert_true((SELECT NOT booking_package_void_pending((SELECT acc_a FROM t), (SELECT id FROM booking_client_packages WHERE asaas_payment_id = 'pay_1'))), 'a paid one is never voided');
 SELECT pg_temp.assert_true((SELECT NOT booking_package_mark_paid((SELECT acc_a FROM t), (SELECT id FROM booking_client_packages WHERE asaas_payment_id = 'pay_3'))), 'a cancelled Pix cannot be activated afterwards');
 SELECT pg_temp.assert_eq((SELECT count(*) FROM booking_packages_to_settle(10)), 0, 'nothing left to sweep');
+-- an admin cancelling a Pix that is still pending: who and why stay on record, and it is audited
+SELECT pg_temp.ok(format($q$SELECT booking_package_create_pix(pg_temp.pix_row(%L, %L, 9000, 'pay_5', '30 minutes'), 0)$q$, (SELECT c1 FROM t), (SELECT p_page FROM t)), 'client 1 starts another Pix');
+SELECT pg_temp.fails(format($q$SELECT booking_package_void_pending(%L, (SELECT id FROM booking_client_packages WHERE asaas_payment_id = 'pay_5'), pg_temp.actor('a3'), 'x')$q$, (SELECT acc_a FROM t)), '42501', 'an agent cannot cancel a pending Pix with an actor');
+SELECT pg_temp.fails(format($q$SELECT booking_package_void_pending(%L, (SELECT id FROM booking_client_packages WHERE asaas_payment_id = 'pay_5'), pg_temp.actor('a2'), '  ')$q$, (SELECT acc_a FROM t)), 'AG015', 'the admin must give a reason');
+SELECT pg_temp.assert_true((SELECT booking_package_void_pending((SELECT acc_a FROM t), (SELECT id FROM booking_client_packages WHERE asaas_payment_id = 'pay_5'), pg_temp.actor('a2'), 'Cliente pediu')), 'the admin cancels the pending Pix');
+RESET ROLE;
+SELECT pg_temp.assert_true((SELECT status = 'cancelled' AND cancelled_by = pg_temp.actor('a2') AND cancel_reason = 'Cliente pediu' FROM booking_client_packages WHERE asaas_payment_id = 'pay_5'), 'the admin and the admin''s reason are kept (not "Pix não pago no prazo")');
+SELECT pg_temp.assert_eq((SELECT count(*) FROM audit_log WHERE account_id = (SELECT acc_a FROM t) AND action = 'booking.package_cancelled' AND metadata->>'was' = 'pending'), 1, 'and it is audited');
+SET LOCAL ROLE service_role;
 CREATE TEMP TABLE sum2 AS SELECT booking_cash_summary((SELECT acc_a FROM t), pg_temp.actor('a1'), (SELECT d FROM today)) AS j;
 RESET ROLE;
 SELECT pg_temp.assert_true((SELECT (j->>'packages_pix_count')::int = 1 AND (j->>'packages_pix_cents')::int = 9000 FROM sum2), 'the Pix online package shows in the cash register next to the deposits');
@@ -377,6 +405,17 @@ UPDATE calendar_events SET booking_source = 'client', status = 'scheduled', crea
 SET LOCAL ROLE service_role;
 SELECT pg_temp.assert_true((SELECT count(*) = 1 AND bool_and(reason = 'no_deposit' AND id = pg_temp.ev('s2')) FROM booking_deposits_to_settle(200) WHERE account_id = (SELECT acc_a FROM t)),
   'only the booking WITHOUT cover is swept as no_deposit (client 2 has no session; client 1 is covered by the Na pagina package)');
+RESET ROLE;
+
+-- a session is reserved by the booking that came first: 1 session left + 2 bookings => the second one is swept (needs a deposit)
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok(format($q$SELECT booking_package_sell_counter(%L, pg_temp.actor('a3'), %L, %L, '[{"method":"cash","cents":30000}]')$q$, (SELECT acc_a FROM t), (SELECT c2 FROM t), (SELECT p1 FROM t)), 'client 2 buys 10 cortes');
+RESET ROLE;
+UPDATE booking_client_package_items SET used = 9 WHERE client_package_id = (SELECT id FROM booking_client_packages WHERE contact_id = (SELECT c2 FROM t) AND status = 'active');
+UPDATE calendar_events SET booking_source = 'client', status = 'scheduled', created_at = now() - interval '110 minutes' WHERE id = pg_temp.ev('s3');
+SET LOCAL ROLE service_role;
+SELECT pg_temp.assert_true((SELECT count(*) = 1 AND bool_and(reason = 'no_deposit' AND id = pg_temp.ev('s3')) FROM booking_deposits_to_settle(200) WHERE account_id = (SELECT acc_a FROM t)),
+  'one session left, two bookings (s2 first, s3 second): only the second is swept as no_deposit');
 RESET ROLE;
 
 -- ================= nothing of 117 / 119 was lost =================

@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   buy: vi.fn(),
   own: vi.fn(),
   catalog: vi.fn(),
+  limited: vi.fn((..._a: unknown[]) => null),
   mine: vi.fn(),
 }));
 
@@ -18,7 +19,7 @@ vi.mock('@/lib/booking-page/route', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/booking-page/route')>();
   return {
     ...actual,
-    limited: () => null,
+    limited: (...a: unknown[]) => h.limited(...a),
     pageContext: async () => ({ db: {}, page: { id: 'page-1', account_id: 'acc-a', slug: 's' }, state: h.state }),
     sessionOf: () => h.session,
   };
@@ -77,6 +78,13 @@ describe('GET /pacotes', () => {
 });
 
 describe('POST /pacotes (buy with Pix)', () => {
+  it('is limited per IP AND per page (each purchase makes a charge in the company Asaas)', async () => {
+    await postBuy(req('POST', { pacote: PKG, cpf: '52998224725' }), slugCtx);
+    const call = h.limited.mock.calls.find((c) => c[2] === 'package-buy')!;
+    expect(call[3]).toMatchObject({ limit: 10 });
+    expect(call[4]).toMatchObject({ limit: 60, windowMs: 10 * 60_000 });
+  });
+
   it('needs the confirmed session (401); a session without a contact yet is also asked to sign in', async () => {
     h.session = null;
     expect((await postBuy(req('POST', { pacote: PKG, cpf: '52998224725' }), slugCtx)).status).toBe(401);

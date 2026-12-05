@@ -311,15 +311,41 @@ export async function listMyPackages(db: Db, accountId: string, contactId: strin
     .filter((r) => r.status !== 'pending' || !r.pay_expires_at || Date.parse(r.pay_expires_at) > now.getTime())
 }
 
-/** The services this client's valid packages cover right now (a session left): they need no deposit on the booking page. */
-export async function coveredServiceIds(db: Db, accountId: string, contactId: string | null): Promise<string[]> {
+/**
+ * The services this client's valid packages cover right now: sessions left MINUS the client's future scheduled / confirmed
+ * bookings of that service that have no deposit (each one already holds a session) must be above zero. So 1 session and 2
+ * bookings: the second one is not covered and asks for the deposit. SQL (booking_deposits_to_settle) applies the same rule.
+ */
+export async function coveredServiceIds(db: Db, accountId: string, contactId: string | null, now: Date = new Date()): Promise<string[]> {
   if (!contactId) return []
   const pk = await db.from('booking_client_packages').select('id, expires_at').eq('account_id', accountId).eq('contact_id', contactId).eq('status', 'active')
   if (pk.error) throw asPackageError(pk.error)
-  const now = Date.now()
-  const live = ((pk.data ?? []) as { id: string; expires_at: string | null }[]).filter((p) => !p.expires_at || Date.parse(p.expires_at) > now).map((p) => p.id)
+  const live = ((pk.data ?? []) as { id: string; expires_at: string | null }[]).filter((p) => !p.expires_at || Date.parse(p.expires_at) > now.getTime()).map((p) => p.id)
   if (!live.length) return []
   const items = await db.from('booking_client_package_items').select('service_id, qty, used').eq('account_id', accountId).in('client_package_id', live)
   if (items.error) throw asPackageError(items.error)
-  return [...new Set(((items.data ?? []) as { service_id: string; qty: number; used: number }[]).filter((i) => i.used < i.qty).map((i) => i.service_id))]
+  const left = new Map<string, number>()
+  for (const i of (items.data ?? []) as { service_id: string; qty: number; used: number }[]) left.set(i.service_id, (left.get(i.service_id) ?? 0) + Math.max(0, i.qty - i.used))
+  const services = [...left.keys()]
+  if (!services.length) return []
+
+  const evs = await db
+    .from('calendar_events')
+    .select('id, service_id')
+    .eq('account_id', accountId)
+    .eq('contact_id', contactId)
+    .in('service_id', services)
+    .in('status', ['scheduled', 'confirmed'])
+    .gt('starts_at', now.toISOString())
+  if (evs.error) throw asPackageError(evs.error)
+  const events = (evs.data ?? []) as { id: string; service_id: string }[]
+  const withDeposit = new Set<string>()
+  if (events.length) {
+    const deps = await db.from('booking_deposits').select('event_id').eq('account_id', accountId).in('event_id', events.map((e) => e.id))
+    if (deps.error) throw asPackageError(deps.error)
+    for (const d of (deps.data ?? []) as { event_id: string }[]) withDeposit.add(d.event_id)
+  }
+  const held = new Map<string, number>()
+  for (const e of events) if (!withDeposit.has(e.id)) held.set(e.service_id, (held.get(e.service_id) ?? 0) + 1)
+  return services.filter((id) => (left.get(id) ?? 0) > (held.get(id) ?? 0))
 }

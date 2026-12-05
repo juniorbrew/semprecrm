@@ -269,6 +269,21 @@ describe('closing a bill with a session', () => {
     expect(h.rpcCalls).toHaveLength(0);
   });
 
+  it('the line of the session is marked and goes to the database as sent; its refusals reach the person', async () => {
+    h.role = 'agent';
+    const items = [{ label: 'Corte (pacote)', cents: 0, package: true }];
+    await postFechar(send({ ...closing, items, package_item_ids: [ITEM] }), ctx(EVENT));
+    expect(h.rpcCalls[0].args.p_items).toEqual(items);
+    h.rpcError = { code: 'AG024', message: 'x' };
+    const a = await postFechar(send({ ...closing, items, package_item_ids: [ITEM] }), ctx(EVENT));
+    expect(a.status).toBe(400);
+    expect((await a.json()).error).toMatch(/R\$ 0/);
+    h.rpcError = { code: 'AG025', message: 'x' };
+    const b = await postFechar(send({ ...closing, items, package_item_ids: [ITEM] }), ctx(EVENT));
+    expect(b.status).toBe(409);
+    expect((await b.json()).error).toMatch(/sinal.*já foi pago/);
+  });
+
   it('a session that cannot be used (cancelled, expired, another client) and a package without sessions are told apart', async () => {
     h.role = 'agent';
     h.rpcError = { code: 'AG021', message: 'x' };

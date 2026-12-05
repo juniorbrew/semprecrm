@@ -16,7 +16,9 @@
 --
 -- Regra 076: REVOKE ALL e depois GRANT estreito; toda função com SET search_path. O ator vem sempre da sessão, no servidor.
 -- Códigos novos: AG021 pacote ou cliente indisponível (inexistente, inativo, vencido, cancelado, de outro cliente,
--- serviço não coberto), AG022 sem sessões, AG023 situação do pacote mudou. Valores inválidos reaproveitam AG015.
+-- serviço não coberto), AG022 sem sessões, AG023 situação do pacote mudou, AG024 a conta que usa sessão cobra o serviço
+-- coberto (ou não marca a linha da sessão), AG025 sinal já pago neste atendimento: a sessão não pode ser usada.
+-- Valores inválidos reaproveitam AG015.
 -- Rollback: supabase/rollback/120_rollback.sql
 -- ============================================================
 BEGIN;
@@ -437,22 +439,53 @@ REVOKE ALL ON FUNCTION public.booking_package_mark_paid(uuid, uuid) FROM PUBLIC,
 GRANT EXECUTE ON FUNCTION public.booking_package_mark_paid(uuid, uuid) TO service_role;
 
 -- ---- booking_package_void_pending --------------------------------------------------------------------------
--- Pix que não foi pago: a cobrança já foi apagada no Asaas; aqui o pacote pendente vira cancelado (sem ator).
-CREATE OR REPLACE FUNCTION public.booking_package_void_pending(p_account_id UUID, p_id UUID) RETURNS BOOLEAN
+-- Pix que não foi pago: a cobrança já foi apagada no Asaas; aqui o pacote pendente vira cancelado. Sem ator (varredura): o
+-- motivo é "Pix não pago no prazo". Com ator (um administrador cancelou um Pix ainda pendente): o ator e o MOTIVO DELE ficam
+-- gravados e a auditoria registra, como no cancelamento de um pacote ativo.
+CREATE OR REPLACE FUNCTION public.booking_package_void_pending(
+  p_account_id UUID,
+  p_id UUID,
+  p_actor_id UUID DEFAULT NULL,
+  p_reason TEXT DEFAULT NULL
+) RETURNS BOOLEAN
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
+DECLARE
+  v_role  public.account_role_enum;
+  v_row   public.booking_client_packages;
+  v_name  TEXT;
 BEGIN
+  IF p_actor_id IS NOT NULL THEN
+    SELECT account_role INTO v_role FROM public.profiles WHERE user_id = p_actor_id AND account_id = p_account_id;
+    IF v_role IS NULL OR v_role NOT IN ('owner', 'admin') THEN
+      RAISE EXCEPTION 'forbidden' USING ERRCODE = '42501';
+    END IF;
+    IF p_reason IS NULL OR char_length(btrim(p_reason)) NOT BETWEEN 1 AND 200 THEN
+      RAISE EXCEPTION 'booking_package_invalid' USING ERRCODE = 'AG015';
+    END IF;
+  END IF;
   UPDATE public.booking_client_packages
-     SET status = 'cancelled', cancelled_at = now(), cancel_reason = 'Pix não pago no prazo'
-   WHERE id = p_id AND account_id = p_account_id AND status = 'pending';
-  RETURN FOUND;
+     SET status = 'cancelled', cancelled_at = now(), cancelled_by = p_actor_id,
+         cancel_reason = CASE WHEN p_actor_id IS NULL THEN 'Pix não pago no prazo' ELSE btrim(p_reason) END
+   WHERE id = p_id AND account_id = p_account_id AND status = 'pending'
+   RETURNING * INTO v_row;
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  IF p_actor_id IS NOT NULL THEN
+    SELECT COALESCE(NULLIF(btrim(full_name), ''), email, 'Equipe') INTO v_name FROM public.profiles WHERE user_id = p_actor_id;
+    INSERT INTO public.audit_log(account_id, actor_user_id, actor_name, action, entity_type, entity_id, metadata)
+    VALUES (p_account_id, p_actor_id, COALESCE(v_name, 'Equipe'), 'booking.package_cancelled', 'client_package', v_row.id::text,
+            jsonb_build_object('price_cents', v_row.price_cents, 'source', v_row.source, 'was', 'pending'));
+  END IF;
+  RETURN true;
 END;
 $$;
-ALTER FUNCTION public.booking_package_void_pending(uuid, uuid) OWNER TO postgres;
-REVOKE ALL ON FUNCTION public.booking_package_void_pending(uuid, uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.booking_package_void_pending(uuid, uuid) TO service_role;
+ALTER FUNCTION public.booking_package_void_pending(uuid, uuid, uuid, text) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.booking_package_void_pending(uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.booking_package_void_pending(uuid, uuid, uuid, text) TO service_role;
 
 -- ---- booking_package_cancel ---------------------------------------------------------------------------------
 -- Cancelar um pacote vendido (admin+), com motivo. O dinheiro volta por fora. As sessões que sobraram deixam de valer
@@ -473,6 +506,7 @@ DECLARE
   v_row   public.booking_client_packages;
   v_day   DATE;
   v_name  TEXT;
+  v_sold  TIMESTAMPTZ;
 BEGIN
   SELECT account_role INTO v_role FROM public.profiles WHERE user_id = p_actor_id AND account_id = p_account_id;
   IF v_role IS NULL OR v_role NOT IN ('owner', 'admin') THEN
@@ -485,19 +519,26 @@ BEGIN
     RAISE EXCEPTION 'booking_package_invalid' USING ERRCODE = 'AG015';
   END IF;
 
-  SELECT * INTO v_cur FROM public.booking_client_packages WHERE id = p_id AND account_id = p_account_id FOR UPDATE;
+  -- Lock order = the closing's: the cash-day advisory lock FIRST, the row after. sold_at is read unlocked to know which day
+  -- to lock, and checked again once the row is locked.
+  SELECT * INTO v_cur FROM public.booking_client_packages WHERE id = p_id AND account_id = p_account_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'booking_package_unavailable' USING ERRCODE = 'AG021';
   END IF;
-  IF v_cur.status NOT IN ('pending', 'active') THEN
-    RAISE EXCEPTION 'booking_package_state' USING ERRCODE = 'AG023';
-  END IF;
+  v_sold := v_cur.sold_at;
   IF v_cur.source = 'counter' THEN
     v_day := (v_cur.sold_at AT TIME ZONE public.booking_account_tz(p_account_id))::date;
     PERFORM pg_advisory_xact_lock(hashtextextended(p_account_id::text || ':' || v_day::text, 0));
     IF EXISTS (SELECT 1 FROM public.booking_cash_days WHERE account_id = p_account_id AND day = v_day AND reopened_at IS NULL) THEN
       RAISE EXCEPTION 'booking_cash_day_checked' USING ERRCODE = 'AG019';
     END IF;
+  END IF;
+  SELECT * INTO v_cur FROM public.booking_client_packages WHERE id = p_id AND account_id = p_account_id FOR UPDATE;
+  IF NOT FOUND OR v_cur.sold_at IS DISTINCT FROM v_sold THEN
+    RAISE EXCEPTION 'booking_package_state' USING ERRCODE = 'AG023';
+  END IF;
+  IF v_cur.status NOT IN ('pending', 'active') THEN
+    RAISE EXCEPTION 'booking_package_state' USING ERRCODE = 'AG023';
   END IF;
 
   UPDATE public.booking_client_packages
@@ -626,6 +667,8 @@ DECLARE
   v_pkg_n  INTEGER;
   v_it     RECORD;
   v_pkg_c  INTEGER := 0;
+  v_marked INTEGER := 0;
+  v_svc    TEXT;
 BEGIN
   SELECT account_role INTO v_role FROM public.profiles WHERE user_id = p_actor_id AND account_id = p_account_id;
   IF v_role IS NULL OR v_role NOT IN ('owner', 'admin', 'agent') THEN
@@ -709,7 +752,27 @@ BEGIN
     IF v_it.used >= v_it.qty THEN
       RAISE EXCEPTION 'booking_package_exhausted' USING ERRCODE = 'AG022';
     END IF;
+    -- A paid deposit is taken off the bill as it is: a session on top of it cannot be used (decision: the deposit wins).
+    IF EXISTS (SELECT 1 FROM public.booking_deposits WHERE event_id = p_event_id AND status = 'paid' AND refund_requested_at IS NULL) THEN
+      RAISE EXCEPTION 'booking_package_deposit_paid' USING ERRCODE = 'AG025';
+    END IF;
     v_pkg_c := v_it.session_value_cents;
+  END IF;
+  -- The session pays the covered service: exactly one line carries "package": true and costs R$ 0, and no other line charges
+  -- the service by its name. (A free-text extra is still allowed; the line cannot be hidden under another name, only renamed.)
+  SELECT lower(btrim(name)) INTO v_svc FROM public.agenda_services WHERE id = v_ev.service_id AND account_id = p_account_id;
+  FOR v_item IN SELECT e FROM jsonb_array_elements(p_items) e LOOP
+    IF v_item->'package' = 'true'::jsonb THEN
+      v_marked := v_marked + 1;
+      IF (v_item->>'cents')::int <> 0 THEN
+        RAISE EXCEPTION 'booking_package_line' USING ERRCODE = 'AG024';
+      END IF;
+    ELSIF v_pkg_n = 1 AND lower(btrim(v_item->>'label')) = v_svc AND (v_item->>'cents')::int > 0 THEN
+      RAISE EXCEPTION 'booking_package_line' USING ERRCODE = 'AG024';
+    END IF;
+  END LOOP;
+  IF v_marked <> v_pkg_n THEN
+    RAISE EXCEPTION 'booking_package_line' USING ERRCODE = 'AG024';
   END IF;
 
   SELECT cents INTO v_dep FROM public.booking_deposits
@@ -1133,12 +1196,21 @@ AS $$
          AND (   (st.deposit_mode = 'fixed' AND (sv.price_cents IS NULL OR sv.price_cents <= 0 OR sv.price_cents >= 100))
               OR (st.deposit_mode = 'percent' AND sv.price_cents > 0
                   AND round(sv.price_cents::numeric * st.deposit_percent / 100) >= 100))
-         AND NOT EXISTS (
-               SELECT 1 FROM public.booking_client_package_items i
-                 JOIN public.booking_client_packages cp ON cp.id = i.client_package_id AND cp.account_id = i.account_id
-                WHERE e.contact_id IS NOT NULL AND cp.contact_id = e.contact_id AND cp.account_id = e.account_id
-                  AND i.service_id = e.service_id AND cp.status = 'active'
-                  AND (cp.expires_at IS NULL OR cp.expires_at > now()) AND i.used < i.qty)
+         -- Covered = sessions left (valid packages) MORE than the client's other future bookings of this service without a deposit
+         -- that came first: a session is reserved by the booking that asked for it first.
+         AND NOT (
+               (SELECT COALESCE(sum(i.qty - i.used), 0)
+                  FROM public.booking_client_package_items i
+                  JOIN public.booking_client_packages cp ON cp.id = i.client_package_id AND cp.account_id = i.account_id
+                 WHERE e.contact_id IS NOT NULL AND cp.contact_id = e.contact_id AND cp.account_id = e.account_id
+                   AND i.service_id = e.service_id AND cp.status = 'active'
+                   AND (cp.expires_at IS NULL OR cp.expires_at > now()) AND i.used < i.qty)
+               >
+               (SELECT count(*) FROM public.calendar_events e2
+                 WHERE e2.account_id = e.account_id AND e2.contact_id = e.contact_id AND e2.service_id = e.service_id
+                   AND e2.status IN ('scheduled', 'confirmed') AND e2.starts_at > now()
+                   AND NOT EXISTS (SELECT 1 FROM public.booking_deposits d3 WHERE d3.event_id = e2.id)
+                   AND (e2.created_at, e2.id) < (e.created_at, e.id)))
          AND private.account_is_writable(e.account_id)
     ) s
    WHERE s.reason IS NOT NULL

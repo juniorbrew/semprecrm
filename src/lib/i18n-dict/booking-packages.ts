@@ -58,6 +58,8 @@ export const DICT_BOOKING_PACKAGES: Record<string, string> = {
   'Package: {name}, {service} {n} of {qty}': 'Pacote: {name}, {service} {n} de {qty}',
   ', valid until {date}': ', vale até {date}',
   'Use 1 session of the package': 'Usar 1 sessão do pacote',
+  'Deposit already paid on this appointment — the package session cannot be used here':
+    'Sinal já pago neste atendimento — a sessão do pacote não pode ser usada aqui',
   '{n} left': 'restam {n}',
   package: 'pacote',
   // Cash register

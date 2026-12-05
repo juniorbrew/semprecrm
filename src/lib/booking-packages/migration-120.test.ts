@@ -121,6 +121,23 @@ describe('migration 120 contract', () => {
     expect(cash).toContain("source = 'pix' AND status = 'active'")
   })
 
+  it('the session pays the service (AG024), a paid deposit refuses it (AG025), coverage reserves sessions, the cancel locks in the closing order', () => {
+    const close = sql.slice(sql.indexOf('CREATE OR REPLACE FUNCTION public.booking_close_appointment('), sql.indexOf('FUNCTION public.booking_reopen_closing('))
+    expect(close).toContain("USING ERRCODE = 'AG024'")
+    expect(close).toContain("USING ERRCODE = 'AG025'")
+    expect(close).toContain('IF v_marked <> v_pkg_n THEN')
+    const settle = sql.slice(sql.indexOf('CREATE FUNCTION public.booking_deposits_to_settle('))
+    expect(settle).toContain('(e2.created_at, e2.id) < (e.created_at, e.id)')
+    // Cancel: the advisory lock comes BEFORE the row FOR UPDATE.
+    const cancel = sql.slice(sql.indexOf('FUNCTION public.booking_package_cancel('), sql.indexOf('FUNCTION public.booking_contact_package_items('))
+    expect(cancel.indexOf('pg_advisory_xact_lock')).toBeGreaterThan(-1)
+    expect(cancel.indexOf('pg_advisory_xact_lock')).toBeLessThan(cancel.indexOf('FOR UPDATE'))
+    // A pending Pix cancelled by an admin keeps the actor and the reason, and is audited.
+    const voidFn = sql.slice(sql.indexOf('FUNCTION public.booking_package_void_pending('), sql.indexOf('FUNCTION public.booking_package_cancel('))
+    expect(voidFn).toContain('p_actor_id UUID DEFAULT NULL')
+    expect(voidFn).toContain("'booking.package_cancelled'")
+  })
+
   it('ships a rollback that drops what it created, keeps 117 and 119, and warns first', () => {
     expect(rollback).toMatch(/READ FIRST/)
     for (const table of tables) expect(rollback).toContain(`DROP TABLE IF EXISTS public.${table}`)

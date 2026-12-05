@@ -19,7 +19,7 @@ const cents = z.number().int().min(0).max(MAX_LINE_CENTS)
 
 export const closingSchema = z.object({
   items: z
-    .array(z.object({ label: z.string().trim().min(1).max(80), cents }))
+    .array(z.object({ label: z.string().trim().min(1).max(80), cents, /** The line the package session pays (R$ 0); the database requires it when a session is used. */ package: z.boolean().optional() }))
     .min(1)
     .max(MAX_ITEMS),
   discount_cents: z.number().int().min(0).max(MAX_LINE_CENTS * MAX_ITEMS),

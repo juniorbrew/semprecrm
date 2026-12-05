@@ -53,13 +53,13 @@ BEGIN
   PERFORM dblink_connect('c2', 'dbname=postgres user=supabase_admin');
   -- c1 closes u1 and keeps its transaction (and the row lock on the item) open for 2 s; c2 tries to close the other bill meanwhile.
   PERFORM dblink_send_query('c1', format($q$DO $d$ BEGIN
-      PERFORM booking_close_appointment(%L, %L, '12100000-0000-4000-8000-0000000000a1', '[{"label":"Corte (pacote)","cents":0}]', 0, '[]', ARRAY[%L]::uuid[]);
+      PERFORM booking_close_appointment(%L, %L, '12100000-0000-4000-8000-0000000000a1', '[{"label":"Corte (pacote)","cents":0,"package":true}]', 0, '[]', ARRAY[%L]::uuid[]);
       PERFORM pg_sleep(2);
     END $d$
     $q$, v_acc, v_e1, v_item));
   PERFORM pg_sleep(0.7);
   PERFORM dblink_send_query('c2', format($q$DO $d$ BEGIN
-      PERFORM booking_close_appointment(%L, %L, '12100000-0000-4000-8000-0000000000a1', '[{"label":"Corte (pacote)","cents":0}]', 0, '[]', ARRAY[%L]::uuid[]);
+      PERFORM booking_close_appointment(%L, %L, '12100000-0000-4000-8000-0000000000a1', '[{"label":"Corte (pacote)","cents":0,"package":true}]', 0, '[]', ARRAY[%L]::uuid[]);
     END $d$
     $q$, v_acc, v_e2, v_item));
   FOREACH v_conn IN ARRAY ARRAY['c1', 'c2'] LOOP

@@ -17,6 +17,7 @@ interface Info {
   can_close: boolean
   can_reopen: boolean
   discount_limit_pct?: number | null
+  packages?: { item_id: string; package_name: string; qty: number; used: number; remaining: number; expires_at: string | null }[]
 }
 
 const info = (over: Partial<Info> = {}): Info => ({
@@ -278,5 +279,44 @@ describe('ClosingSection', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 500 })))
     await mount()
     expect(screen.queryByRole('button', { name: 'Fechar conta' })).toBeNull()
+  })
+
+  describe('package session (migration 120)', () => {
+    const pkg = { item_id: '22222222-2222-4222-8222-222222222222', package_name: '10 cortes', qty: 10, used: 2, remaining: 8, expires_at: null }
+
+    it('using the session turns the service line into a marked R$ 0 line and sends the session', async () => {
+      const calls = stub(info({ packages: [pkg] }))
+      await mount()
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar conta' }))
+      fireEvent.click(screen.getByTestId('use-package'))
+      expect((screen.getAllByLabelText('Preço (R$)')[0] as HTMLInputElement).value).toBe('0,00')
+      expect(screen.getByTestId('closing-total').textContent).toBe('R$ 0,00')
+      fireEvent.click(screen.getAllByRole('button', { name: /^Fechar conta$/ }).at(-1)!)
+      await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
+      const post = calls.find((c) => c.method === 'POST')!.body as { items: Record<string, unknown>[]; package_item_ids: string[] }
+      expect(post.package_item_ids).toEqual([pkg.item_id])
+      expect(post.items[0]).toMatchObject({ cents: 0, package: true })
+    })
+
+    it('a service line the person edited is kept: turning the session off brings THEIR value back, not the catalog price', async () => {
+      stub(info({ packages: [pkg] }))
+      await mount()
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar conta' }))
+      fireEvent.change(screen.getAllByLabelText('Preço (R$)')[0], { target: { value: '65,00' } })
+      fireEvent.change(screen.getAllByLabelText('Nome do item')[0], { target: { value: 'Corte especial' } })
+      fireEvent.click(screen.getByTestId('use-package'))
+      expect((screen.getAllByLabelText('Preço (R$)')[0] as HTMLInputElement).value).toBe('0,00')
+      fireEvent.click(screen.getByTestId('use-package'))
+      expect((screen.getAllByLabelText('Preço (R$)')[0] as HTMLInputElement).value).toBe('65,00')
+      expect((screen.getAllByLabelText('Nome do item')[0] as HTMLInputElement).value).toBe('Corte especial')
+    })
+
+    it('a PAID deposit hides the session and says why', async () => {
+      stub(info({ packages: [pkg], deposit: { cents: 1000, status: 'paid', expires_at: 'x' } }))
+      await mount()
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar conta' }))
+      expect(screen.queryByTestId('use-package')).toBeNull()
+      expect(screen.getByTestId('package-blocked').textContent).toBe('Sinal já pago neste atendimento — a sessão do pacote não pode ser usada aqui')
+    })
   })
 })

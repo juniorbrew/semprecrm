@@ -2,7 +2,7 @@
 // Booking with a deposit (migration 117): the one place that ties the part 1 booking to the Pix charge.
 //
 //   1. the deposit for the chosen service is worked out from the COMPANY's settings (never from the request); a client
-//      with a valid package for that service pays none
+//      with a valid package for that service pays none, while sessions left exceed their other open bookings of it
 //   2. when there is one, the CPF is checked BEFORE anything is reserved (Asaas requires it for Pix; it is
 //      sent to the company's Asaas and never stored here)
 //   3. the slot is booked as in part 1 (status scheduled, the block is held)
@@ -15,7 +15,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { loadTimezone } from '@/lib/agenda/data'
 import { isValidCpf, normalizeTaxId } from '@/lib/br/documents'
 import { defaultDeps, chargeDeposit, quoteDeposit, type DepositDeps, type DepositView } from '@/lib/booking-deposits/service'
-import { usableItems } from '@/lib/booking-packages/service'
+import { coveredServiceIds } from '@/lib/booking-packages/service'
 import type { CalendarEvent } from '@/types'
 
 import { bookForClient, sessionContactId, type BookingPageRow, type BookResult } from './server'
@@ -43,7 +43,7 @@ export async function bookWithDeposit(
 ): Promise<DepositBookResult> {
   // A client whose valid package covers this service pays no deposit (migration 120). If the check itself fails, the
   // safe answer is the normal deposit.
-  const covered = await usableItems(db, page.account_id, await sessionContactId(db, session), input.serviceId).then((l) => l.length > 0, () => false)
+  const covered = await coveredServiceIds(db, page.account_id, await sessionContactId(db, session)).then((l) => l.includes(input.serviceId), () => false)
   const quote = covered ? null : await quoteDeposit(db, page.account_id, input.serviceId)
   let cpf = ''
   if (quote) {

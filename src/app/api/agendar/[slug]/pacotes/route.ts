@@ -38,7 +38,8 @@ export async function GET(request: NextRequest, { params }: Ctx) {
 
 export async function POST(request: NextRequest, { params }: Ctx) {
   const { slug } = await params
-  const over = limited(request, slug, 'package-buy', { limit: 10, windowMs: 10 * 60_000 })
+  // Per IP, and per page (like confirmar / e-mail): each purchase makes a charge in the company's Asaas.
+  const over = limited(request, slug, 'package-buy', { limit: 10, windowMs: 10 * 60_000 }, { limit: 60, windowMs: 10 * 60_000 })
   if (over) return over
   const body = await readJson(request)
   if (body instanceof Response) return body

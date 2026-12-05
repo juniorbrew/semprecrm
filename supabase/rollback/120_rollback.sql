@@ -532,7 +532,7 @@ GRANT EXECUTE ON FUNCTION public.booking_deposits_to_settle(integer) TO service_
 DROP FUNCTION IF EXISTS public.booking_packages_to_settle(integer);
 DROP FUNCTION IF EXISTS public.booking_contact_package_items(uuid, uuid, uuid);
 DROP FUNCTION IF EXISTS public.booking_package_cancel(uuid, uuid, uuid, text);
-DROP FUNCTION IF EXISTS public.booking_package_void_pending(uuid, uuid);
+DROP FUNCTION IF EXISTS public.booking_package_void_pending(uuid, uuid, uuid, text);
 DROP FUNCTION IF EXISTS public.booking_package_mark_paid(uuid, uuid);
 DROP FUNCTION IF EXISTS public.booking_package_create_pix(jsonb, integer);
 DROP FUNCTION IF EXISTS public.booking_package_sell_counter(uuid, uuid, uuid, uuid, jsonb);

@@ -38,8 +38,10 @@ function makeWorld(over: { settings?: Partial<PaymentSettings>; pkg?: Row } = {}
     audit_log: [],
   }
   const rpcLog: string[] = []
+  const rpcCalls: { fn: string; args: Record<string, unknown> }[] = []
   const rpc = (fn: string, args: Record<string, unknown>) => {
     rpcLog.push(fn)
+    rpcCalls.push({ fn, args })
     const rows = tables.booking_client_packages
     if (fn === 'booking_package_create_pix') {
       const row = args.p_row as Row
@@ -59,7 +61,7 @@ function makeWorld(over: { settings?: Partial<PaymentSettings>; pkg?: Row } = {}
     }
     if (fn === 'booking_package_void_pending') {
       const r = rows.find((x) => x.id === args.p_id && x.account_id === args.p_account_id && x.status === 'pending')
-      if (r) Object.assign(r, { status: 'cancelled', cancel_reason: 'Pix não pago no prazo' })
+      if (r) Object.assign(r, { status: 'cancelled', cancel_reason: args.p_actor_id ? args.p_reason : 'Pix não pago no prazo', cancelled_by: args.p_actor_id ?? null })
       return { data: !!r, error: null }
     }
     if (fn === 'booking_packages_to_settle') {
@@ -82,7 +84,7 @@ function makeWorld(over: { settings?: Partial<PaymentSettings>; pkg?: Row } = {}
   }
   const settings = tables.booking_payment_settings[0] as unknown as PaymentSettings
   const pending = () => tables.booking_client_packages[0] as Row | undefined
-  return { db: fake.db, tables, asaas, deps, clock, rpcLog, settings, pending }
+  return { db: fake.db, tables, asaas, deps, clock, rpcLog, rpcCalls, settings, pending }
 }
 type World = ReturnType<typeof makeWorld>
 
@@ -197,6 +199,74 @@ describe('buying a package with Pix', () => {
     const second = await buy(w)
     expect(second.ok && first.ok && second.package.id === first.package.id).toBe(true)
     expect(w.asaas.calls.filter((c) => c.startsWith('deletePayment')).length).toBe(1)
+  })
+})
+
+describe('an expired Pix that is still pending (the sweep has not run)', () => {
+  it('buying again voids it first (charge deleted) and makes a NEW charge: the customer is never stuck', async () => {
+    const w = makeWorld()
+    const old = await bought(w)
+    w.clock.now = new Date(NOW.getTime() + 31 * 60_000)
+    const again = await buy(w)
+    expect(again.ok).toBe(true)
+    if (!again.ok) return
+    expect(again.package.id).not.toBe(old.id)
+    expect(again.package.status).toBe('pending')
+    expect(w.asaas.calls).toContain('deletePayment:pay_1')
+    expect(w.tables.booking_client_packages.find((r) => r.id === old.id)?.status).toBe('cancelled')
+    expect(w.asaas.state.payments).toBe(2)
+  })
+
+  it('if the old Pix was paid just in time, the customer gets the ACTIVE package and no second charge', async () => {
+    const w = makeWorld()
+    const old = await bought(w)
+    w.asaas.payments.get('pay_1')!.status = 'RECEIVED'
+    w.clock.now = new Date(NOW.getTime() + 31 * 60_000)
+    const again = await buy(w)
+    expect(again).toMatchObject({ ok: true, package: { id: old.id, status: 'active', pix_payload: null } })
+    expect(w.asaas.state.payments).toBe(1)
+  })
+
+  it('a racing winner that already expired is never handed out as ok', async () => {
+    const w = makeWorld()
+    // Another request saved a Pix that expired; ours did not see it (the open-Pix lookup answered nothing).
+    const first = await buy(w)
+    expect(first.ok).toBe(true)
+    w.clock.now = new Date(NOW.getTime() + 31 * 60_000)
+    const realFrom = w.db.from.bind(w.db)
+    let hide = true
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    w.db.from = (table: string) => {
+      const b = realFrom(table)
+      if (table === 'booking_client_packages' && hide) {
+        hide = false
+        return { ...b, select: () => ({ eq: function f() { return this }, maybeSingle: async () => ({ data: null, error: null }) }) }
+      }
+      return b
+    }
+    const second = await buy(w)
+    err.mockRestore()
+    expect(second.ok).toBe(false)
+  })
+})
+
+describe('a charge that is already gone in Asaas', () => {
+  it('the sweep cancels the package without trying to delete again (never stuck)', async () => {
+    const w = makeWorld()
+    await bought(w)
+    w.asaas.payments.get('pay_1')!.deleted = true
+    w.clock.now = new Date(NOW.getTime() + 31 * 60_000)
+    expect(await sweepPackages(w.db, w.deps)).toMatchObject({ packages_expired: 1, package_errors: 0 })
+    expect(w.asaas.calls.some((c) => c.startsWith('deletePayment'))).toBe(false)
+    expect(w.pending()?.status).toBe('cancelled')
+  })
+  it('404 (the charge never existed here) is the same', async () => {
+    const w = makeWorld()
+    await bought(w)
+    w.asaas.payments.delete('pay_1')
+    w.clock.now = new Date(NOW.getTime() + 31 * 60_000)
+    expect(await sweepPackages(w.db, w.deps)).toMatchObject({ packages_expired: 1 })
+    expect(w.pending()?.status).toBe('cancelled')
   })
 })
 
@@ -385,7 +455,17 @@ describe('cancelling a package (admin)', () => {
     const pkg = await bought(w)
     await cancelPackage(w.db, w.deps, input(pkg.id))
     expect(w.asaas.calls).toContain('deletePayment:pay_1')
-    expect(w.pending()?.status).toBe('cancelled')
+    // The admin and the admin's reason are what stays on record (not the sweep's "Pix não pago no prazo").
+    expect(w.pending()).toMatchObject({ status: 'cancelled', cancel_reason: 'Cliente desistiu', cancelled_by: 'admin-1' })
+    expect(w.rpcCalls.find((c) => c.fn === 'booking_package_void_pending')?.args).toMatchObject({ p_actor_id: 'admin-1', p_reason: 'Cliente desistiu' })
+  })
+
+  it('the sweep voids WITHOUT an actor (nobody is blamed for an expired Pix)', async () => {
+    const w = makeWorld()
+    await bought(w)
+    w.clock.now = new Date(NOW.getTime() + 31 * 60_000)
+    await sweepPackages(w.db, w.deps)
+    expect(w.rpcCalls.find((c) => c.fn === 'booking_package_void_pending')?.args).not.toHaveProperty('p_actor_id')
   })
 
   it('if the customer paid meanwhile it is cancelled as a paid package (the admin cancels the sessions)', async () => {

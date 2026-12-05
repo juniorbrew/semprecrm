@@ -95,8 +95,13 @@ async function markPaid(db: Db, row: PackagePayRow): Promise<boolean> {
   return res.data === true
 }
 
-async function voidPending(db: Db, row: PackagePayRow): Promise<boolean> {
-  const res = await db.rpc('booking_package_void_pending', { p_account_id: row.account_id, p_id: row.id })
+async function voidPending(db: Db, row: PackagePayRow, by?: { actorId: string; reason: string }): Promise<boolean> {
+  const res = await db.rpc('booking_package_void_pending', {
+    p_account_id: row.account_id,
+    p_id: row.id,
+    // Only when an admin cancels: who and why stay on record (the sweep has no actor).
+    ...(by ? { p_actor_id: by.actorId, p_reason: by.reason } : {}),
+  })
   if (res.error) fail('package void', res.error)
   return res.data === true
 }
@@ -132,7 +137,12 @@ export async function reconcilePackage(db: Db, deps: DepositDeps, row: PackagePa
 }
 
 /** Pending Pix that will not be paid: delete the charge, then cancel. A payment that landed meanwhile wins. */
-export async function voidPackage(db: Db, deps: DepositDeps, row: PackagePayRow): Promise<'voided' | 'paid' | 'skipped'> {
+export async function voidPackage(
+  db: Db,
+  deps: DepositDeps,
+  row: PackagePayRow,
+  by?: { actorId: string; reason: string },
+): Promise<'voided' | 'paid' | 'skipped'> {
   const api = deps.client(await settingsFor(db, row.account_id))
   const before = await readVerdict(api, row)
   if (before.kind === 'mismatch') {
@@ -140,7 +150,8 @@ export async function voidPackage(db: Db, deps: DepositDeps, row: PackagePayRow)
     return 'skipped'
   }
   if (before.kind === 'paid') return (await markPaid(db, row)) ? 'paid' : 'skipped'
-  if (row.asaas_payment_id) {
+  // The charge is already gone in Asaas (404 / deleted): nothing to delete, cancel the package so nothing stays stuck.
+  if (row.asaas_payment_id && before.kind !== 'gone') {
     try {
       await api.deletePayment(row.asaas_payment_id)
     } catch (err) {
@@ -149,7 +160,7 @@ export async function voidPackage(db: Db, deps: DepositDeps, row: PackagePayRow)
       throw err
     }
   }
-  return (await voidPending(db, row)) ? 'voided' : 'skipped'
+  return (await voidPending(db, row, by)) ? 'voided' : 'skipped'
 }
 
 /**
@@ -164,7 +175,7 @@ export async function cancelPackage(
   const row = await packageRowById(db, input.id)
   if (!row || row.account_id !== input.accountId) throw new PackageError('Pacote não encontrado.', 404)
   if (row.status === 'pending') {
-    const r = await voidPackage(db, deps, row)
+    const r = await voidPackage(db, deps, row, { actorId: input.actorId, reason: input.reason })
     if (r === 'voided') return
     if (r === 'skipped') throw new PackageError('A situação do pacote mudou. Atualize a tela.', 409)
   }
@@ -337,8 +348,16 @@ export async function buyPackageWithPix(
     .maybeSingle()
   if (open.error) fail('package read', open.error)
   const openRow = open.data as PackagePayRow | null
-  if (openRow && openRow.pay_expires_at && Date.parse(openRow.pay_expires_at) > deps.now().getTime()) {
-    return { ok: true, package: packagePixView(openRow) }
+  if (openRow) {
+    if (openRow.pay_expires_at && Date.parse(openRow.pay_expires_at) > deps.now().getTime()) return { ok: true, package: packagePixView(openRow) }
+    // An expired Pix still pending (the sweep has not got to it): void it now, or it would block this purchase.
+    const voided = await voidPackage(db, deps, openRow)
+    if (voided === 'skipped') return { ok: false, kind: 'unavailable', message: UNAVAILABLE }
+    if (voided === 'paid') {
+      // It was paid just in time: the package is active, there is nothing to buy again.
+      const fresh = await packageRowById(db, openRow.id)
+      return { ok: true, package: packagePixView(fresh ?? { ...openRow, status: 'active' }) }
+    }
   }
 
   const api = deps.client(settings)
@@ -397,7 +416,9 @@ export async function buyPackageWithPix(
         .eq('package_id', pkg.id)
         .eq('status', 'pending')
         .maybeSingle()
-      if (winner.data) return { ok: true, package: packagePixView(winner.data as PackagePayRow) }
+      const w = winner.data as PackagePayRow | null
+      // Only a Pix that can still be paid is a winner: an expired one is never handed out as ok.
+      if (w && w.pay_expires_at && Date.parse(w.pay_expires_at) > deps.now().getTime()) return { ok: true, package: packagePixView(w) }
     }
     console.error('[booking-packages] charge failed at', stage, err instanceof Error ? err.name : 'error')
     if (err instanceof SaveError && (err.code === 'AG017' || err.code === 'AG021')) return { ok: false, kind: 'unavailable', message: UNAVAILABLE }

@@ -54,19 +54,34 @@ describe('bookWithDeposit', () => {
     expect(r).toMatchObject({ ok: true, deposit: { cents: 2400 } })
   })
 
+  const withPackage = (w: ReturnType<typeof makeWorld>, remaining: number, openBookings = 0) => {
+    w.tables.booking_client_packages = [{ id: 'cp1', account_id: ACC, contact_id: CONTACT, status: 'active', expires_at: null }]
+    w.tables.booking_client_package_items = [{ client_package_id: 'cp1', account_id: ACC, service_id: 'svc1', qty: remaining, used: 0 }]
+    w.tables.calendar_events.push(
+      ...Array.from({ length: openBookings }, (_, i) => ({ id: `other${i}`, account_id: ACC, contact_id: CONTACT, service_id: 'svc1', status: 'scheduled', starts_at: '2099-01-01T10:00:00Z' })),
+    )
+  }
+
   it('a client whose valid package covers the service pays no deposit (migration 120): books and asks for no CPF', async () => {
     const w = makeWorld()
-    const covered = { ...w.db, rpc: async (fn: string, args: Record<string, unknown>) => (fn === 'booking_contact_package_items' ? { data: [{ item_id: 'it1', client_package_id: 'cp1', package_name: '10 cortes', qty: 10, used: 2, remaining: 8, expires_at: null, session_value_cents: 3000 }], error: null } : w.db.rpc(fn, args)) }
-    const r = await bookWithDeposit(covered as never, page, session, input(undefined), w.deps)
+    withPackage(w, 8)
+    const r = await bookWithDeposit(w.db, page, session, input(undefined), w.deps)
     expect(r).toMatchObject({ ok: true, deposit: null })
     expect(w.asaas.calls).toEqual([])
     expect(h.book).toHaveBeenCalledTimes(1)
   })
 
+  it('1 session and 2 bookings: the second one is not covered and asks for the deposit (the first holds the session)', async () => {
+    const w = makeWorld()
+    withPackage(w, 1, 1)
+    const r = await bookWithDeposit(w.db, page, session, input(undefined), w.deps)
+    expect(r).toMatchObject({ ok: false, kind: 'cpf' })
+    expect(h.book).not.toHaveBeenCalled()
+  })
+
   it('a package with no session left (or none) leaves the deposit as it was', async () => {
     const w = makeWorld()
-    const none = { ...w.db, rpc: async (fn: string, args: Record<string, unknown>) => (fn === 'booking_contact_package_items' ? { data: [], error: null } : w.db.rpc(fn, args)) }
-    const r = await bookWithDeposit(none as never, page, session, input(undefined), w.deps)
+    const r = await bookWithDeposit(w.db, page, session, input(undefined), w.deps)
     expect(r).toMatchObject({ ok: false, kind: 'cpf' })
     expect(h.book).not.toHaveBeenCalled()
   })

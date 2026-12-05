@@ -83,6 +83,7 @@ export interface CashSummary {
   timezone: string
   closings: number
   discount_cents: number
+  /** The bills closed that day only: the methods below add up to total_cents + packages_counter_cents. */
   total_cents: number
   cash_cents: number
   card_cents: number
