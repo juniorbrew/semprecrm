@@ -41,7 +41,20 @@ export const CLOSING_ERRORS: Record<string, { status: number; message: string }>
   AG014: { status: 409, message: 'O sinal ainda está aguardando pagamento. Espere o pagamento ou o vencimento.' },
   AG015: { status: 400, message: 'Os valores do fechamento não conferem. Revise itens, desconto e formas de pagamento.' },
   AG016: { status: 409, message: 'A situação do fechamento mudou. Atualize a tela.' },
+  AG019: { status: 409, message: 'O caixa deste dia já foi conferido. Peça a um administrador para reabrir o dia.' },
   AG018: { status: 403, message: 'O desconto passa do limite do atendente (20% dos itens). Peça a um administrador.' },
+}
+
+/**
+ * The database returns the whole row, commission included (migration 119). Whoever closes or reopens a bill may be an
+ * agent closing another professional's appointment, so those columns never leave the server.
+ */
+export function publicClosing(row: ClosingRow & Record<string, unknown>): ClosingRow {
+  const { resource_id: _r, commission_percent: _p, commission_cents: _c, ...rest } = row
+  void _r
+  void _p
+  void _c
+  return rest as unknown as ClosingRow
 }
 
 export class ClosingError extends Error {
@@ -108,7 +121,7 @@ export async function closeAppointment(
     p_payments: input.body.payments,
   })
   if (res.error) throw asClosingError(res.error)
-  return res.data as ClosingRow
+  return publicClosing(res.data as ClosingRow & Record<string, unknown>)
 }
 
 export async function reopenClosing(db: SupabaseClient, input: { accountId: string; eventId: string; actorId: string }): Promise<ClosingRow> {
@@ -118,5 +131,5 @@ export async function reopenClosing(db: SupabaseClient, input: { accountId: stri
     p_actor_id: input.actorId,
   })
   if (res.error) throw asClosingError(res.error)
-  return res.data as ClosingRow
+  return publicClosing(res.data as ClosingRow & Record<string, unknown>)
 }

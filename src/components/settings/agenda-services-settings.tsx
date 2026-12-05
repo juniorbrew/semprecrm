@@ -37,6 +37,7 @@ import {
   reminderBody,
   type ReminderSettings,
 } from '@/lib/agenda/reminders-core';
+import { parsePercent, percentToInput } from '@/lib/booking-cash/percent';
 import { createClient } from '@/lib/supabase/client';
 import {
   emptyWeek,
@@ -536,7 +537,7 @@ function ServiceDialog({ initial, copy, onClose, onSaved }: { initial: Partial<A
 }
 
 function ResourceDialog({ initial, config, copy, onClose, onSaved }: { initial: Partial<AgendaResource>; config: AgendaConfig; copy: AgendaCopy; onClose: () => void; onSaved: () => Promise<void> }) {
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const lang = language === 'en-US' ? 'en-US' : 'pt-BR';
   const { members } = useCalendarMembers();
   const [name, setName] = useState(initial.name ?? '');
@@ -546,6 +547,16 @@ function ResourceDialog({ initial, config, copy, onClose, onSaved }: { initial: 
   const [serviceIds, setServiceIds] = useState<string[]>(
     initial.id ? config.resource_services.filter((l) => l.resource_id === initial.id).map((l) => l.service_id) : [],
   );
+  // Commission (migration 119): the professional's default and, optionally, one percent per service. Typed text, parsed on save.
+  const [commission, setCommission] = useState(percentToInput(initial.commission_percent));
+  const [serviceCommission, setServiceCommission] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      config.resource_services
+        .filter((l) => l.resource_id === initial.id && l.commission_percent != null)
+        .map((l) => [l.service_id, percentToInput(l.commission_percent)]),
+    ),
+  );
+  const [commissionError, setCommissionError] = useState<string | null>(null);
   const [week, setWeek] = useState<WeeklyDraft>(() =>
     initial.id ? weekFromRows(config.working_hours.filter((h) => h.resource_id === initial.id)) : defaultWeek(),
   );
@@ -567,9 +578,24 @@ function ResourceDialog({ initial, config, copy, onClose, onSaved }: { initial: 
       return;
     }
     setWeekError(null);
+    const defaultPercent = parsePercent(commission);
+    const perService: Record<string, number | null> = {};
+    let invalid = defaultPercent === undefined;
+    for (const id of serviceIds) {
+      const v = parsePercent(serviceCommission[id] ?? '');
+      if (v === undefined) invalid = true;
+      else perService[id] = v;
+    }
+    if (invalid) {
+      setCommissionError(t('Commission: 0 to 100, up to two decimals.'));
+      return;
+    }
+    setCommissionError(null);
     setBusy(true);
     try {
       const body = {
+        commission_percent: defaultPercent ?? null,
+        service_commissions: perService,
         name: name.trim(),
         kind,
         user_id: userId || null,
@@ -624,23 +650,49 @@ function ResourceDialog({ initial, config, copy, onClose, onSaved }: { initial: 
               <input type="checkbox" className="size-4 accent-primary" checked={active} onChange={(e) => setActive(e.target.checked)} />
               {copy.active}
             </label>
+            <Field label={t('Commission (%)')}>
+              {(id) => (
+                <>
+                  <Input id={id} inputMode="decimal" maxLength={6} placeholder="0" value={commission} onChange={(e) => setCommission(e.target.value)} aria-describedby={`${id}-hint`} />
+                  <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+                    {t('Default percent of this professional. Empty means no commission. Calculated on items minus discount.')}
+                  </p>
+                </>
+              )}
+            </Field>
           </div>
+          {commissionError && <p role="alert" className="-mt-3 text-xs text-destructive">{commissionError}</p>}
 
           <fieldset className="grid gap-2">
             <legend className="mb-1 text-xs font-medium text-muted-foreground">{copy.offeredServices}</legend>
             <div className="flex flex-wrap gap-x-4 gap-y-1.5">
               {config.services.map((s) => (
-                <label key={s.id} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    className="size-4 accent-primary"
-                    checked={serviceIds.includes(s.id)}
-                    onChange={(e) => setServiceIds((ids) => (e.target.checked ? [...ids, s.id] : ids.filter((x) => x !== s.id)))}
-                  />
-                  <span data-no-translate>{s.name}</span>
-                </label>
+                <div key={s.id} className="flex items-center gap-2">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-primary"
+                      checked={serviceIds.includes(s.id)}
+                      onChange={(e) => setServiceIds((ids) => (e.target.checked ? [...ids, s.id] : ids.filter((x) => x !== s.id)))}
+                    />
+                    <span data-no-translate>{s.name}</span>
+                  </label>
+                  {serviceIds.includes(s.id) && (
+                    <Input
+                      aria-label={`${t('Commission on this service (%)')}: ${s.name}`}
+                      title={t('Empty uses the default percent of the professional')}
+                      inputMode="decimal"
+                      maxLength={6}
+                      className="h-8 w-20"
+                      placeholder={commission.trim() || '—'}
+                      value={serviceCommission[s.id] ?? ''}
+                      onChange={(e) => setServiceCommission((m) => ({ ...m, [s.id]: e.target.value }))}
+                    />
+                  )}
+                </div>
               ))}
             </div>
+            <p className="text-xs text-muted-foreground">{t('The box next to a service is the commission percent on that service. Empty uses the default.')}</p>
           </fieldset>
 
           <fieldset className="grid gap-2">

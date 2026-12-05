@@ -35,6 +35,7 @@ import {
   allDayRange,
   cancelEvent,
   createEvent,
+  BillOpenError,
   deleteEvent,
   findConflicts,
   formatEventRange,
@@ -474,7 +475,7 @@ function EventDrawerBody({ event, defaults, members, offerTaskDue, onClose, onCr
       onClose();
     } catch (err) {
       console.error("[calendar] delete:", err);
-      toast.error(t("Failed to delete appointment"));
+      toast.error(err instanceof BillOpenError ? t("This appointment has a closed bill. Reopen the bill first.") : t("Failed to delete appointment"));
     } finally {
       setBusy(null);
     }

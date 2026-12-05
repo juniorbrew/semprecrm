@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 
 import { deleteResource, saveResource } from '@/lib/agenda/admin';
 import { AgendaError } from '@/lib/agenda/errors';
-import { agendaContext, agendaErrorResponse, parseBody } from '@/lib/agenda/route';
+import { agendaContext, agendaErrorResponse, agendaWriter, parseBody } from '@/lib/agenda/route';
 import { resourcePatchSchema } from '@/lib/agenda/schemas';
 
 export const dynamic = 'force-dynamic';
@@ -20,7 +20,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
     const ctx = await agendaContext('admin', true);
     const id = idOf((await params).id);
     const body = await parseBody(request, resourcePatchSchema);
-    return NextResponse.json({ resource: await saveResource(ctx.supabase, ctx.accountId, id, body) });
+    return NextResponse.json({ resource: await saveResource(agendaWriter(), ctx.accountId, id, body) });
   } catch (err) {
     return agendaErrorResponse(err);
   }
@@ -29,7 +29,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
 export async function DELETE(_request: Request, { params }: Ctx) {
   try {
     const ctx = await agendaContext('admin', true);
-    await deleteResource(ctx.supabase, ctx.accountId, idOf((await params).id));
+    await deleteResource(agendaWriter(), ctx.accountId, idOf((await params).id));
     return NextResponse.json({ ok: true });
   } catch (err) {
     return agendaErrorResponse(err);

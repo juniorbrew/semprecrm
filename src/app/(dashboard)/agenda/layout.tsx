@@ -1,3 +1,4 @@
+import { AgendaNav } from "@/components/agenda/agenda-nav";
 import { ModuleGuard } from "@/components/plans/module-guard";
 import I18nChunk from "@/lib/i18n-chunks/d-agenda";
 
@@ -8,7 +9,10 @@ export default function AgendaLayout({ children }: { children: React.ReactNode }
   return (
     <>
       <I18nChunk />
-      <ModuleGuard module="calendar">{children}</ModuleGuard>
+      <ModuleGuard module="calendar">
+        <AgendaNav />
+        {children}
+      </ModuleGuard>
     </>
   );
 }

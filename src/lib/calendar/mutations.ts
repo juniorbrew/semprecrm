@@ -177,8 +177,17 @@ export async function restoreEvent(db: WriteClient, event: CalendarEvent): Promi
   return updateEvent(db, event, { status: 'confirmed' });
 }
 
+/** The appointment has a closed bill: the database refuses the delete (AG016) until an admin reopens the bill. */
+export class BillOpenError extends Error {
+  constructor() {
+    super('booking_closing_open_delete');
+    this.name = 'BillOpenError';
+  }
+}
+
 export async function deleteEvent(db: WriteClient, eventId: string): Promise<void> {
   const { error } = await db.from('calendar_events').delete().eq('id', eventId);
+  if (error && (error as { code?: string }).code === 'AG016' && /booking_closing_open_delete/.test(error.message)) throw new BillOpenError();
   if (error) fail('Failed to delete event', error);
 }
 

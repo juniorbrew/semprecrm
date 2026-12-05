@@ -10,6 +10,12 @@ import { APPOINTMENT_STATUSES, RESOURCE_KINDS, SLOT_STEP_OPTIONS } from './types
 
 const uuid = z.string().uuid();
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+/** Commission percent: 0-100 with at most two decimals (the column is NUMERIC(5,2)). */
+export const commissionPercent = z
+  .number()
+  .min(0)
+  .max(100)
+  .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, { message: 'at most two decimals' });
 const text = (max: number) => z.string().trim().max(max);
 
 export const serviceSchema = z.object({
@@ -66,6 +72,10 @@ export const resourceSchema = z.object({
   is_active: z.boolean().default(true),
   sort_order: z.number().int().min(0).max(10_000).default(0),
   service_ids: z.array(uuid).max(200).optional(),
+  // Admin only by route; null/absent = no commission.
+  commission_percent: commissionPercent.nullish().transform((v) => v ?? null),
+  // service id -> percent for this professional on that service (beats commission_percent).
+  service_commissions: z.record(uuid, commissionPercent.nullable()).optional(),
   hours: z
     .array(hoursRow)
     .max(100)
