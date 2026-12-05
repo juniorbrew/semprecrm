@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/use-auth";
 import { useBranding } from "@/hooks/use-branding";
@@ -70,9 +72,11 @@ interface HeaderProps {
   onOpenSidebar?: () => void;
   /** Opens the command palette (also Ctrl/Cmd+K). */
   onOpenPalette?: () => void;
+  /** Work tabs bar; replaces the page title from md up. */
+  tabs?: ReactNode;
 }
 
-export function Header({ onOpenSidebar, onOpenPalette }: HeaderProps) {
+export function Header({ onOpenSidebar, onOpenPalette, tabs }: HeaderProps) {
   const pathname = usePathname();
   const { profile, signOut, isPlatformAdmin } = useAuth();
   const branding = useBranding();
@@ -87,7 +91,7 @@ export function Header({ onOpenSidebar, onOpenPalette }: HeaderProps) {
 
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-card px-4 lg:px-5">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className={cn("flex min-w-0 items-center gap-2", tabs && "md:flex-1")}>
         {/* Hamburger — mobile only. 44×44 hit target per Apple HIG. */}
         <button
           type="button"
@@ -97,7 +101,8 @@ export function Header({ onOpenSidebar, onOpenPalette }: HeaderProps) {
         >
           <Menu className="h-5 w-5" />
         </button>
-        <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground">
+        {tabs ? <div className="hidden min-w-0 flex-1 md:flex">{tabs}</div> : null}
+        <h1 className={cn("truncate text-[15px] font-semibold tracking-tight text-foreground", tabs && "md:sr-only")}>
           {title}
         </h1>
         {/* White-label: the account's app name sits next to the page title

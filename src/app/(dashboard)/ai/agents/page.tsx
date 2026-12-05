@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Plus } from "lucide-react";
+import { Bot, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { type TagOption } from "@/components/ai-agents/agent-card";
@@ -12,6 +12,8 @@ import { GatedButton } from "@/components/ui/gated-button";
 import { Button } from "@/components/ui/button";
 import { useCan } from "@/hooks/use-can";
 import { useLanguage } from "@/hooks/use-language";
+import { PageHero } from "@/components/layout/page-hero";
+import { NAV_COPY } from "@/components/layout/nav-config";
 import { agentsApi } from "@/lib/ai/agents-client";
 import type { AgentWrite, AiAgent } from "@/lib/ai/agents";
 import { createClient } from "@/lib/supabase/client";
@@ -26,7 +28,7 @@ interface ListResponse {
  * views; admin+ creates and edits (API + RLS). Module `ai` (layout).
  */
 export default function AiAgentsPage() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const router = useRouter();
   const canEdit = useCan("edit-settings");
   const [data, setData] = useState<ListResponse | null>(null);
@@ -64,29 +66,24 @@ export default function AiAgentsPage() {
   return (
     <div className="space-y-4">
       {/* Header: title + count, one filled action */}
-      <div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">{t("AI agents")}</h1>
-          {data && data.agents.length > 0 ? (
-            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold tabular-nums text-muted-foreground">
-              {data.agents.length}
-            </span>
-          ) : null}
+      <PageHero
+        icon={Bot}
+        section={(NAV_COPY[language] ?? NAV_COPY["pt-BR"]).sections.automation}
+        title={t("AI agents")}
+        count={data?.agents.length}
+        description={t("Assistants that suggest or send replies on WhatsApp, each with its own instructions, channels and limits.")}
+        actions={
           <GatedButton
             size="sm"
             canAct={canEdit}
             gateReason="create AI agents"
             onClick={() => setNewOpen(true)}
-            className="ml-auto"
           >
             <Plus />
             {t("New agent")}
           </GatedButton>
-        </div>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {t("Assistants that suggest or send replies on WhatsApp, each with its own instructions, channels and limits.")}
-        </p>
-      </div>
+        }
+      />
 
       {loadError ? (
         <div className="flex items-center gap-3 text-sm text-muted-foreground">

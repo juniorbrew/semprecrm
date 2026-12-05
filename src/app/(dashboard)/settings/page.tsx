@@ -5,7 +5,10 @@ import { useRouter, useSearchParams } from 'next/navigation';
 
 import { useAuth } from '@/hooks/use-auth';
 import { useTheme } from '@/hooks/use-theme';
+import { Settings } from 'lucide-react';
 import { useLanguage } from '@/hooks/use-language';
+import { PageHero } from '@/components/layout/page-hero';
+import { NAV_COPY } from '@/components/layout/nav-config';
 import { SettingsRail } from '@/components/settings/settings-rail';
 import { SettingsOverview } from '@/components/settings/settings-overview';
 import { ProfileForm } from '@/components/settings/profile-form';
@@ -45,7 +48,7 @@ export default function SettingsPage() {
   const searchParams = useSearchParams();
   const { defaultCurrency } = useAuth();
   const { mode } = useTheme();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
 
   // The URL (`?tab=`) is the single source of truth for the active
   // section — deep-linkable, and it keeps the existing links in the
@@ -110,16 +113,14 @@ export default function SettingsPage() {
 
   return (
     <div>
-      <div>
-        <h1 className="text-foreground text-xl font-semibold tracking-tight">
-          {t('Settings')}
-        </h1>
-        <p className="text-muted-foreground mt-1 text-sm">
-          {t(
-            'Everything in one place — your account and your workspace. Pick a section to manage it.'
-          )}
-        </p>
-      </div>
+      <PageHero
+        icon={Settings}
+        section={(NAV_COPY[language] ?? NAV_COPY['pt-BR']).sections.work}
+        title={t('Settings')}
+        description={t(
+          'Everything in one place — your account and your workspace. Pick a section to manage it.'
+        )}
+      />
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[224px_minmax(0,1fr)] lg:items-start lg:gap-10">
         <SettingsRail active={section} onSelect={go} hints={hints} />
