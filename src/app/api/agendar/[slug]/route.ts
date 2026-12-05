@@ -5,7 +5,8 @@
 
 import type { NextRequest } from 'next/server'
 
-import { loadPublicPage, sessionInfo } from '@/lib/booking-page/server'
+import { coveredServiceIds } from '@/lib/booking-packages/service'
+import { loadPublicPage, sessionContactId, sessionInfo } from '@/lib/booking-page/server'
 import { errorResponse, json, limited, pageContext, sessionOf } from '@/lib/booking-page/route'
 
 export const runtime = 'nodejs'
@@ -19,8 +20,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     const ctx = await pageContext(slug)
     if (!('page' in ctx)) return ctx
     const page = await loadPublicPage(ctx.db, ctx.page, ctx.state)
-    const session = await sessionInfo(ctx.db, sessionOf(request, ctx.page))
-    return json({ page, session })
+    const raw = sessionOf(request, ctx.page)
+    const session = await sessionInfo(ctx.db, raw)
+    // Services a valid package covers: the customer pays no deposit for them (migration 120).
+    const covered = raw && session ? await coveredServiceIds(ctx.db, ctx.page.account_id, await sessionContactId(ctx.db, raw)).catch(() => []) : []
+    return json({ page, session, covered })
   } catch (err) {
     return errorResponse(err)
   }

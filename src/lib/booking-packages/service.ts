@@ -310,3 +310,16 @@ export async function listMyPackages(db: Db, accountId: string, contactId: strin
     // A pending Pix whose time ran out is cancelled by the sweep within a minute: do not show it meanwhile.
     .filter((r) => r.status !== 'pending' || !r.pay_expires_at || Date.parse(r.pay_expires_at) > now.getTime())
 }
+
+/** The services this client's valid packages cover right now (a session left): they need no deposit on the booking page. */
+export async function coveredServiceIds(db: Db, accountId: string, contactId: string | null): Promise<string[]> {
+  if (!contactId) return []
+  const pk = await db.from('booking_client_packages').select('id, expires_at').eq('account_id', accountId).eq('contact_id', contactId).eq('status', 'active')
+  if (pk.error) throw asPackageError(pk.error)
+  const now = Date.now()
+  const live = ((pk.data ?? []) as { id: string; expires_at: string | null }[]).filter((p) => !p.expires_at || Date.parse(p.expires_at) > now).map((p) => p.id)
+  if (!live.length) return []
+  const items = await db.from('booking_client_package_items').select('service_id, qty, used').eq('account_id', accountId).in('client_package_id', live)
+  if (items.error) throw asPackageError(items.error)
+  return [...new Set(((items.data ?? []) as { service_id: string; qty: number; used: number }[]).filter((i) => i.used < i.qty).map((i) => i.service_id))]
+}

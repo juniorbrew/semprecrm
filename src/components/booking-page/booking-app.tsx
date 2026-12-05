@@ -51,6 +51,18 @@ export function BookingApp({ page, arrival }: { page: PublicPage; arrival: { goo
   const [tab, setTab] = useState<'book' | 'packages' | 'mine'>('book')
   const [session, setSession] = useState<SessionInfo | null>(null)
   const [checked, setChecked] = useState(false)
+  // Services a valid package covers: no deposit step for them. Read again whenever the customer comes back to "Agendar".
+  const [covered, setCovered] = useState<string[]>([])
+  useEffect(() => {
+    if (tab !== 'book') return
+    let alive = true
+    api<{ covered?: string[] }>(page.slug, '').then((r) => {
+      if (alive) setCovered(r.data.covered ?? [])
+    })
+    return () => {
+      alive = false
+    }
+  }, [tab, page.slug, session])
   useEffect(() => {
     if (arrival.google || arrival.error) window.history.replaceState(null, '', window.location.pathname)
     api<{ session: SessionInfo | null }>(page.slug, '').then((r) => {
@@ -106,6 +118,7 @@ export function BookingApp({ page, arrival }: { page: PublicPage; arrival: { goo
               page={page}
               session={session}
               ready={checked}
+              covered={covered}
               arrival={arrival}
               onSignedIn={onSignedIn}
               onSeeMine={seeMine}
@@ -162,10 +175,12 @@ function BookFlow({
   page,
   session,
   ready,
+  covered,
   arrival,
   onSignedIn,
   onSeeMine,
 }: {
+  covered: string[]
   page: PublicPage
   session: SessionInfo | null
   /** The session check finished (until then nobody knows whether the customer is signed in). */
@@ -252,7 +267,7 @@ function BookFlow({
     [onSignedIn, page.slug, resourceId, service, session],
   )
 
-  const needsDeposit = (service?.deposit_cents ?? 0) > 0
+  const needsDeposit = (service?.deposit_cents ?? 0) > 0 && !(service && covered.includes(service.id))
 
   const pickSlot = (s: Slot) => {
     setSlot(s)
