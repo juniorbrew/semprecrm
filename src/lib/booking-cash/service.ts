@@ -88,6 +88,12 @@ export interface CashSummary {
   card_cents: number
   pix_cents: number
   other_cents: number
+  /** Packages sold at the counter that day (migration 120): inside the methods above, not cancelled. */
+  packages_counter_count: number
+  packages_counter_cents: number
+  /** Packages paid by Pix online that day: next to the deposits, not part of the counter. */
+  packages_pix_count: number
+  packages_pix_cents: number
   deposits_paid_count: number
   deposits_paid_cents: number
   deposits_refunded_count: number

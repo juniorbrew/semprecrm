@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server'
 import { runReminderDispatch } from '@/lib/agenda/reminders'
 import { supabaseAdmin } from '@/lib/automations/admin-client'
 import { defaultDeps, sweepDeposits, type SweepResult } from '@/lib/booking-deposits/service'
+import { sweepPackages, type PackageSweepResult } from '@/lib/booking-packages/payments'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,6 +18,7 @@ export const dynamic = 'force-dynamic'
  * The same tick also runs the deposit sweep (migration 117): unpaid Pix deposits whose hold ran out are
  * deleted in the company's Asaas and their appointment cancelled, refunds are finished. It rides here so
  * the VPS needs no new cron path; a failure of one half never stops the other.
+ * The package sweep (migration 120) rides along: a Pix package not paid in time is read, deleted in Asaas and cancelled.
  */
 export async function GET(request: Request) {
   const expected = process.env.AUTOMATION_CRON_SECRET
@@ -42,8 +44,14 @@ export async function GET(request: Request) {
   } catch (err) {
     console.error('[booking-deposits] sweep failed:', err instanceof Error ? err.message : err)
   }
-  if (failed) return NextResponse.json({ error: 'reminder dispatch failed', ...(deposits ?? {}) }, { status: 500 })
-  return NextResponse.json({ ...reminders, ...(deposits ?? {}) })
+  let packages: PackageSweepResult | null = null
+  try {
+    packages = await sweepPackages(db, defaultDeps(), 50, 15_000)
+  } catch (err) {
+    console.error('[booking-packages] sweep failed:', err instanceof Error ? err.message : err)
+  }
+  if (failed) return NextResponse.json({ error: 'reminder dispatch failed', ...(deposits ?? {}), ...(packages ?? {}) }, { status: 500 })
+  return NextResponse.json({ ...reminders, ...(deposits ?? {}), ...(packages ?? {}) })
 }
 
 export const POST = GET

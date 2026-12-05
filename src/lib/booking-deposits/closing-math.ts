@@ -26,6 +26,8 @@ export const closingSchema = z.object({
   payments: z
     .array(z.object({ method: z.enum(PAYMENT_METHODS), cents: z.number().int().min(1).max(MAX_LINE_CENTS) }))
     .max(MAX_PAYMENTS),
+  /** Package sessions used in this bill (migration 120): at most one, the appointment has one service. */
+  package_item_ids: z.array(z.string().uuid()).max(1).optional(),
 })
 export type ClosingInput = z.infer<typeof closingSchema>
 

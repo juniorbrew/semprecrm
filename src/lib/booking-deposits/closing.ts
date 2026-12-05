@@ -43,6 +43,8 @@ export const CLOSING_ERRORS: Record<string, { status: number; message: string }>
   AG016: { status: 409, message: 'A situação do fechamento mudou. Atualize a tela.' },
   AG019: { status: 409, message: 'O caixa deste dia já foi conferido. Peça a um administrador para reabrir o dia.' },
   AG018: { status: 403, message: 'O desconto passa do limite do atendente (20% dos itens). Peça a um administrador.' },
+  AG021: { status: 409, message: 'O pacote não pode ser usado neste atendimento (cancelado, vencido, de outro cliente ou de outro serviço).' },
+  AG022: { status: 409, message: 'Este pacote não tem mais sessões.' },
 }
 
 /**
@@ -119,6 +121,7 @@ export async function closeAppointment(
     p_items: input.body.items,
     p_discount_cents: input.body.discount_cents,
     p_payments: input.body.payments,
+    p_package_item_ids: input.body.package_item_ids ?? [],
   })
   if (res.error) throw asClosingError(res.error)
   return publicClosing(res.data as ClosingRow & Record<string, unknown>)

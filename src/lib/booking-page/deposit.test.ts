@@ -4,7 +4,7 @@ import { PIX_KEY_MESSAGE, TenantAsaasError } from '@/lib/booking-deposits/asaas'
 import { ACC, CONTACT, EVENT, makeWorld } from '@/lib/booking-deposits/fake-world.test-helper'
 
 const h = vi.hoisted(() => ({ book: vi.fn() }))
-vi.mock('./server', () => ({ bookForClient: h.book }))
+vi.mock('./server', () => ({ bookForClient: h.book, sessionContactId: async (_db: unknown, session: { contactId: string | null }) => session.contactId }))
 
 import type { BookingPageRow } from './server'
 import type { BookingSession } from './core'
@@ -52,6 +52,23 @@ describe('bookWithDeposit', () => {
     const w = makeWorld()
     const r = await bookWithDeposit(w.db, page, session, { ...input(), cents: 1, deposit: 1 } as never, w.deps)
     expect(r).toMatchObject({ ok: true, deposit: { cents: 2400 } })
+  })
+
+  it('a client whose valid package covers the service pays no deposit (migration 120): books and asks for no CPF', async () => {
+    const w = makeWorld()
+    const covered = { ...w.db, rpc: async (fn: string, args: Record<string, unknown>) => (fn === 'booking_contact_package_items' ? { data: [{ item_id: 'it1', client_package_id: 'cp1', package_name: '10 cortes', qty: 10, used: 2, remaining: 8, expires_at: null, session_value_cents: 3000 }], error: null } : w.db.rpc(fn, args)) }
+    const r = await bookWithDeposit(covered as never, page, session, input(undefined), w.deps)
+    expect(r).toMatchObject({ ok: true, deposit: null })
+    expect(w.asaas.calls).toEqual([])
+    expect(h.book).toHaveBeenCalledTimes(1)
+  })
+
+  it('a package with no session left (or none) leaves the deposit as it was', async () => {
+    const w = makeWorld()
+    const none = { ...w.db, rpc: async (fn: string, args: Record<string, unknown>) => (fn === 'booking_contact_package_items' ? { data: [], error: null } : w.db.rpc(fn, args)) }
+    const r = await bookWithDeposit(none as never, page, session, input(undefined), w.deps)
+    expect(r).toMatchObject({ ok: false, kind: 'cpf' })
+    expect(h.book).not.toHaveBeenCalled()
   })
 
   it('a booking the agenda refuses (slot taken) charges nothing', async () => {

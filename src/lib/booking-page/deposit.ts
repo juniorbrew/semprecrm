@@ -1,7 +1,8 @@
 // ============================================================
 // Booking with a deposit (migration 117): the one place that ties the part 1 booking to the Pix charge.
 //
-//   1. the deposit for the chosen service is worked out from the COMPANY's settings (never from the request)
+//   1. the deposit for the chosen service is worked out from the COMPANY's settings (never from the request); a client
+//      with a valid package for that service pays none
 //   2. when there is one, the CPF is checked BEFORE anything is reserved (Asaas requires it for Pix; it is
 //      sent to the company's Asaas and never stored here)
 //   3. the slot is booked as in part 1 (status scheduled, the block is held)
@@ -14,9 +15,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { loadTimezone } from '@/lib/agenda/data'
 import { isValidCpf, normalizeTaxId } from '@/lib/br/documents'
 import { defaultDeps, chargeDeposit, quoteDeposit, type DepositDeps, type DepositView } from '@/lib/booking-deposits/service'
+import { usableItems } from '@/lib/booking-packages/service'
 import type { CalendarEvent } from '@/types'
 
-import { bookForClient, type BookingPageRow, type BookResult } from './server'
+import { bookForClient, sessionContactId, type BookingPageRow, type BookResult } from './server'
 import type { BookingSession } from './core'
 
 export type DepositBookResult =
@@ -39,7 +41,10 @@ export async function bookWithDeposit(
   },
   deps: DepositDeps = defaultDeps(),
 ): Promise<DepositBookResult> {
-  const quote = await quoteDeposit(db, page.account_id, input.serviceId)
+  // A client whose valid package covers this service pays no deposit (migration 120). If the check itself fails, the
+  // safe answer is the normal deposit.
+  const covered = await usableItems(db, page.account_id, await sessionContactId(db, session), input.serviceId).then((l) => l.length > 0, () => false)
+  const quote = covered ? null : await quoteDeposit(db, page.account_id, input.serviceId)
   let cpf = ''
   if (quote) {
     cpf = typeof input.cpf === 'string' ? normalizeTaxId(input.cpf.slice(0, 20)) : ''

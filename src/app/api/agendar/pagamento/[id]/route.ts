@@ -15,6 +15,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 
 import { defaultDeps, handlePaymentWebhook } from '@/lib/booking-deposits/service'
+import { packageWebhookHandler } from '@/lib/booking-packages/payments'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { getClientIp, rateLimitIpKey } from '@/lib/request-ip'
@@ -38,10 +39,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   } catch {
     body = null
   }
-  const out = await handlePaymentWebhook(supabaseAdmin(), defaultDeps(), {
+  const db = supabaseAdmin()
+  const deps = defaultDeps()
+  const out = await handlePaymentWebhook(db, deps, {
     pathId: id,
     headerToken: request.headers.get('asaas-access-token'),
     body,
+    // A charge that is not a deposit may be a session package (migration 120): same rules, its own table.
+    otherPayments: packageWebhookHandler(db, deps),
   })
   return NextResponse.json(out.body, { status: out.status, headers: NO_STORE })
 }

@@ -18,6 +18,7 @@ import { INSTALL_PROMPT_EVENT, INSTALL_PROMPT_KEY } from '@/lib/pwa/install-prom
 
 import { api } from './client-api'
 import { CpfStep, GONE_MESSAGES, PixPay, type PixDeposit } from './deposit-pay'
+import { MyPackages, PackagesTab } from './packages'
 
 type Step = 'service' | 'professional' | 'time' | 'confirm' | 'details' | 'deposit' | 'pay' | 'resume' | 'done'
 
@@ -47,7 +48,7 @@ function fmtWhen(iso: string, tz: string): string {
 
 /** `arrival`: back from Google (?entrou=google / ?erro=…), read by the server page so both renders agree. */
 export function BookingApp({ page, arrival }: { page: PublicPage; arrival: { google: boolean; error: string | null } }) {
-  const [tab, setTab] = useState<'book' | 'mine'>('book')
+  const [tab, setTab] = useState<'book' | 'packages' | 'mine'>('book')
   const [session, setSession] = useState<SessionInfo | null>(null)
   const [checked, setChecked] = useState(false)
   useEffect(() => {
@@ -86,8 +87,8 @@ export function BookingApp({ page, arrival }: { page: PublicPage; arrival: { goo
         </div>
       ) : (
         <>
-          <nav className="bg-muted mb-5 grid grid-cols-2 rounded-xl p-1 text-sm" aria-label="Seções">
-            {(['book', 'mine'] as const).map((t) => (
+          <nav className={`bg-muted mb-5 grid rounded-xl p-1 text-sm ${page.has_packages ? 'grid-cols-3' : 'grid-cols-2'}`} aria-label="Seções">
+            {(page.has_packages ? (['book', 'packages', 'mine'] as const) : (['book', 'mine'] as const)).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -95,7 +96,7 @@ export function BookingApp({ page, arrival }: { page: PublicPage; arrival: { goo
                 aria-current={tab === t ? 'page' : undefined}
                 className={`rounded-lg py-2 font-medium transition-colors ${tab === t ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}
               >
-                {t === 'book' ? 'Agendar' : 'Meus horários'}
+                {t === 'book' ? 'Agendar' : t === 'packages' ? 'Pacotes' : 'Meus horários'}
               </button>
             ))}
           </nav>
@@ -110,6 +111,25 @@ export function BookingApp({ page, arrival }: { page: PublicPage; arrival: { goo
               onSeeMine={seeMine}
             />
           </div>
+          {tab === 'packages' && (
+            <PackagesTab
+              page={page}
+              session={session}
+              ready={checked}
+              onSeeMine={seeMine}
+              renderSignIn={(summary, done) => (
+                <SignIn
+                  page={page}
+                  summary={summary}
+                  onLeaveForGoogle={() => undefined}
+                  onSignedIn={(info) => {
+                    onSignedIn(info)
+                    done(info)
+                  }}
+                />
+              )}
+            />
+          )}
           {tab === 'mine' &&
             (checked ? (
               <Mine page={page} signedIn={signedIn} onSignedOut={onSignedOut} onBook={seeBook} />
@@ -1137,6 +1157,7 @@ function Mine({ page, signedIn, onSignedOut, onBook }: { page: PublicPage; signe
 
   return (
     <section className="flex flex-col gap-3">
+      <MyPackages page={page} signedIn={signedIn} />
       {notice && (
         <p role="status" className="bg-muted rounded-xl p-3 text-sm">
           {notice}

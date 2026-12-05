@@ -1,6 +1,6 @@
 "use client";
 
-// Agenda | Comissões | Caixa — the tabs above the calendar. Caixa is for admins only (the API also refuses others).
+// Agenda | Pacotes | Comissões | Caixa — the tabs above the calendar. Caixa is for admins only (the API also refuses others).
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -15,6 +15,7 @@ export function AgendaNav() {
   const isAdmin = useCan("edit-settings");
   const tabs = [
     { href: "/agenda", label: t("Calendar") },
+    { href: "/agenda/pacotes", label: t("Packages") },
     { href: "/agenda/comissoes", label: t("Commissions") },
     ...(isAdmin ? [{ href: "/agenda/caixa", label: t("Cash register") }] : []),
   ];
