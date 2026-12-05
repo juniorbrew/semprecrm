@@ -35,6 +35,7 @@ import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
 import { agendaCopy } from "./copy";
+import { ClosingSection } from "./closing-section";
 import { agendaFetch, useAgendaConfig } from "./use-agenda-config";
 
 const SELECT_CLASS =
@@ -522,6 +523,16 @@ function ManageBody({
       </dl>
 
       <RemindersStatus event={current} tz={tz} />
+
+      <ClosingSection
+        eventId={current.id}
+        readOnly={readOnly}
+        onStatusChange={(status) => {
+          const merged = { ...current, status } as CalendarEvent;
+          setCurrent(merged);
+          onSaved?.(merged);
+        }}
+      />
 
       {!readOnly && (
         <div className="flex flex-wrap gap-2">

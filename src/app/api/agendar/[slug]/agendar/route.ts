@@ -1,12 +1,14 @@
-// POST /api/agendar/[slug]/agendar {servico, profissional|null, inicio, chave}
+// POST /api/agendar/[slug]/agendar {servico, profissional|null, inicio, chave, cpf?}
 // Books for the signed-in customer (session cookie). The agenda re-checks
 // everything and the database lock decides races; when the slot is gone the
-// answer carries the next free slots.
+// answer carries the next free slots. When the company asks for a deposit (sinal)
+// the answer also carries the Pix to pay (the CPF is checked first and goes only to
+// the company's Asaas).
 
 import type { NextRequest } from 'next/server'
 
 import { cleanName, isAcceptablePhone } from '@/lib/booking-page/core'
-import { bookForClient } from '@/lib/booking-page/server'
+import { bookWithDeposit } from '@/lib/booking-page/deposit'
 import { normalizeTypedPhone } from '@/lib/whatsapp/phone-utils'
 import { errorResponse, json, limited, pageContext, readJson, requireOk, sessionOf, signedOut, UUID_RE } from '@/lib/booking-page/route'
 
@@ -43,9 +45,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (blocked) return blocked
     const session = sessionOf(request, ctx.page)
     if (!session) return signedOut()
-    const res = await bookForClient(ctx.db, ctx.page, session, { serviceId, resourceId, startsAt, idempotencyKey: key, details })
-    if (!res.ok) return json({ error: res.message, reason: res.reason, alternatives: res.alternatives }, 409)
-    return json({ ok: true, id: res.appointment.id, starts_at: res.appointment.starts_at })
+    const res = await bookWithDeposit(ctx.db, ctx.page, session, { serviceId, resourceId, startsAt, idempotencyKey: key, details, cpf: body.cpf })
+    if (res.ok) return json({ ok: true, id: res.appointment.id, starts_at: res.appointment.starts_at, deposit: res.deposit })
+    if (res.kind === 'cpf') return json({ error: res.message, reason: 'cpf' }, 400)
+    if (res.kind === 'deposit') return json({ error: res.message, reason: 'deposit' }, 422)
+    return json({ error: res.result.message, reason: res.result.reason, alternatives: res.result.alternatives }, 409)
   } catch (err) {
     return errorResponse(err)
   }

@@ -103,6 +103,9 @@ export function fromRpcError(error: PgLikeError): AgendaError {
   const named = Object.keys(BY_MESSAGE).find((k) => message.startsWith(k));
   if (named) return new AgendaError(BY_MESSAGE[named]);
   if (message.startsWith('read_only_account')) return new AgendaError('read_only');
+  if (message.startsWith('booking_closing_open')) {
+    return new AgendaError('conflict', 'Esta conta já foi fechada. Reabra a conta antes de mudar a situação do agendamento.');
+  }
   if (error.code === '23P01') return new AgendaError('slot_taken'); // exclusion_violation
   if (error.code === '23505') return new AgendaError('conflict'); // unique_violation
   if (error.code === '23503') return new AgendaError('conflict'); // foreign_key_violation (in use)

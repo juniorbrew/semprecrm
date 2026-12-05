@@ -25,8 +25,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const session = sessionOf(request, ctx.page)
     if (!session) return signedOut()
     if (body.acao === 'cancelar') {
-      await cancelForClient(ctx.db, ctx.page, session, id)
-      return json({ ok: true })
+      const result = await cancelForClient(ctx.db, ctx.page, session, id)
+      return json({ ok: true, deposit: result.deposit })
     }
     if (body.acao === 'remarcar') {
       const startsAt = typeof body.inicio === 'string' ? body.inicio : ''

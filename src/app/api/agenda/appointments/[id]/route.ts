@@ -5,6 +5,7 @@ import { AgendaError } from '@/lib/agenda/errors';
 import { agendaContext, agendaErrorResponse, agendaWriter, parseBody } from '@/lib/agenda/route';
 import { appointmentPatchSchema } from '@/lib/agenda/schemas';
 import { rescheduleAppointment, setAppointmentStatus } from '@/lib/agenda/service';
+import { defaultDeps, settleAfterStaffStatus } from '@/lib/booking-deposits/service';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,6 +41,7 @@ export async function PATCH(request: Request, { params }: Ctx) {
         eventId: id,
         status: body.status,
       }, agendaWriter());
+      await settleAfterStaffStatus(agendaWriter(), defaultDeps(), { accountId: ctx.accountId, eventId: id, status: body.status, actorUserId: ctx.userId });
     }
     return NextResponse.json({ appointment });
   } catch (err) {

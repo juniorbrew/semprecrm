@@ -33,6 +33,20 @@ import { parseBranding } from '@/lib/branding'
 import { isMailConfigured, sendMail } from '@/lib/mail/smtp'
 
 import { googleConfigured } from './google'
+import { depositCents, outcomeOnCancel, withinChangeWindow, type DepositStatus } from '@/lib/booking-deposits/core'
+import {
+  defaultDeps as depositDeps,
+  depositView,
+  getDeposit,
+  getDepositsByEvent,
+  claimCheck,
+  keepDeposit,
+  loadSettings as loadPaymentSettings,
+  reconcileDeposit,
+  setDecision,
+  settleOnCancel,
+  type DepositView,
+} from '@/lib/booking-deposits/service'
 import { findSuppressedPhones } from '@/lib/lgpd/suppression'
 import { accountHasModule, accountIsWritable } from '@/lib/plans-server'
 import type { CalendarEvent } from '@/types'
@@ -116,6 +130,8 @@ export interface PublicService {
   description: string | null
   duration_minutes: number
   price_cents: number | null
+  /** The deposit to pay to hold this service, in cents; 0 = none. Computed here, so it also works when prices are hidden. */
+  deposit_cents: number
   resource_ids: string[]
 }
 
@@ -137,15 +153,20 @@ export interface PublicPage {
   resources: PublicResource[]
   /** Ways to sign in besides WhatsApp: shown only when the server can do them (SMTP / Google client). */
   login: { email: boolean; google: boolean }
+  /** Minutes the slot is held while the deposit is unpaid (only when some service asks for a deposit). */
+  deposit_hold_minutes: number | null
   /** max_days_ahead: the stricter of the page and the agenda (the week arrows stop there). */
   rules: { allow_cancel: boolean; allow_reschedule: boolean; change_limit_hours: number; max_days_ahead: number }
 }
 
 export async function loadPublicPage(db: SupabaseClient, page: BookingPageRow, state: PageState): Promise<PublicPage> {
-  const [account, config] = await Promise.all([
+  const [account, config, payments] = await Promise.all([
     db.from('accounts').select('name, branding').eq('id', page.account_id).maybeSingle(),
     loadConfig(db, page.account_id),
+    state === 'ok' ? loadPaymentSettings(db, page.account_id) : Promise.resolve(null),
   ])
+  const depositOn = !!payments?.asaas_key_enc && payments.deposit_mode !== 'none'
+  let anyDeposit = false
   const branding = parseBranding((account.data as { branding?: unknown } | null)?.branding)
   const offered = new Set<string>()
   const services: PublicService[] = []
@@ -161,8 +182,10 @@ export async function loadPublicPage(db: SupabaseClient, page: BookingPageRow, s
         description: s.description,
         duration_minutes: s.duration_minutes,
         price_cents: page.show_prices ? s.price_cents : null,
+        deposit_cents: depositOn && payments ? depositCents(payments, s.price_cents) : 0,
         resource_ids: ids,
       })
+      if (services[services.length - 1].deposit_cents > 0) anyDeposit = true
     }
   }
   return {
@@ -178,6 +201,7 @@ export async function loadPublicPage(db: SupabaseClient, page: BookingPageRow, s
       .filter((r) => offered.has(r.id))
       .map((r) => ({ id: r.id, name: r.name, color: r.color })),
     login: { email: isMailConfigured(), google: googleConfigured() },
+    deposit_hold_minutes: anyDeposit && payments ? payments.hold_minutes : null,
     rules: {
       allow_cancel: page.allow_cancel,
       allow_reschedule: page.allow_reschedule,
@@ -480,6 +504,10 @@ export interface MyAppointment {
   status: string
   can_cancel: boolean
   can_reschedule: boolean
+  /** The deposit of this appointment, if any (no ids, no Pix text: the status route serves those while it is pending). */
+  deposit: { cents: number; status: DepositStatus; expires_at: string } | null
+  /** Cancelling now gives a paid deposit back (inside the window). False = the company keeps it. */
+  deposit_refundable: boolean
 }
 
 export async function listMine(
@@ -490,9 +518,14 @@ export async function listMine(
 ): Promise<MyAppointment[]> {
   if (!(await usableSession(db, session))) return []
   const [events, config] = await Promise.all([sessionUpcoming(db, page, session, now), loadConfig(db, page.account_id)])
-  return events
-    .filter((e) => offeredEvent(page, e))
-    .map((e) => ({
+  const shown = events.filter((e) => offeredEvent(page, e))
+  const deposits = await getDepositsByEvent(db, page.account_id, shown.map((e) => e.id))
+  return shown.map((e) => {
+    const dep = deposits.get(e.id)
+    // A deposit already paid (or still pending) lets the customer cancel after the window too: they just lose it.
+    const canCancel =
+      canClientChange(page, 'cancel', e.starts_at, now) || (page.allow_cancel && !!dep && ['pending', 'paid', 'kept'].includes(dep.status))
+    return {
       id: e.id,
       service_id: e.service_id as string,
       service: config.services.find((s) => s.id === e.service_id)?.name ?? 'Atendimento',
@@ -501,9 +534,12 @@ export async function listMine(
       starts_at: e.starts_at,
       ends_at: e.ends_at,
       status: e.status as string,
-      can_cancel: canClientChange(page, 'cancel', e.starts_at, now),
+      can_cancel: canCancel,
       can_reschedule: canClientChange(page, 'reschedule', e.starts_at, now),
-    }))
+      deposit: dep && dep.status !== 'expired' ? { cents: dep.cents, status: dep.status, expires_at: dep.expires_at } : null,
+      deposit_refundable: !!dep && withinChangeWindow(e.starts_at, now, page.change_limit_hours),
+    }
+  })
 }
 
 export type BookResult =
@@ -718,18 +754,96 @@ async function ownAppointment(db: SupabaseClient, page: BookingPageRow, session:
   return ev
 }
 
+export interface CancelResult {
+  /** What happened to a deposit: given back, kept by the company, nothing to pay any more, or there was none. */
+  deposit: 'refunded' | 'kept' | 'voided' | 'none'
+}
+
 export async function cancelForClient(
   db: SupabaseClient,
   page: BookingPageRow,
   session: BookingSession,
   eventId: string,
   now: Date = new Date(),
-): Promise<void> {
+): Promise<CancelResult> {
   const ev = await ownAppointment(db, page, session, eventId)
-  if (!canClientChange(page, 'cancel', ev.starts_at, now)) {
+  // Nothing is cancelled (and no deposit moves) once the time has started.
+  if (Date.parse(ev.starts_at) <= now.getTime()) {
+    throw new AgendaError('forbidden', 'O horário já começou. Fale com a empresa.')
+  }
+  const deps = depositDeps()
+  let dep = await getDeposit(db, page.account_id, ev.id)
+  // An unpaid deposit may have been paid a second ago: read Asaas first, so "pay and cancel fast" is decided on the truth.
+  if (dep?.status === 'pending') {
+    try {
+      await reconcileDeposit(db, deps, dep)
+    } catch (err) {
+      console.error('[agendar] deposit check before cancel failed:', err instanceof Error ? err.name : 'error')
+    }
+    dep = (await getDeposit(db, page.account_id, ev.id)) ?? dep
+  }
+  const inWindow = canClientChange(page, 'cancel', ev.starts_at, now)
+  // With a deposit the customer may cancel after the window too (they lose it, and the screen said so first).
+  const allowed = inWindow || (page.allow_cancel && !!dep && ['pending', 'paid', 'kept'].includes(dep.status))
+  if (!allowed) {
     throw new AgendaError('forbidden', 'Não é mais possível cancelar por aqui. Fale com a empresa.')
   }
-  await setAppointmentStatus(db, { accountId: page.account_id, eventId, status: 'cancelled', now }, db)
+  const withinWindow = withinChangeWindow(ev.starts_at, now, page.change_limit_hours)
+  const outcome = dep ? outcomeOnCancel(dep.status, 'client', withinWindow) : 'none'
+
+  // The destination of the money is recorded BEFORE the cancel (and undone if the cancel fails): from this moment
+  // no refund path, retry or sweep can send a "kept" deposit back, and a late payment follows the same rule.
+  const decided = !!dep && outcome !== 'none'
+  if (decided && dep) await setDecision(db, dep.id, withinWindow ? 'refund' : 'keep')
+  try {
+    await setAppointmentStatus(db, { accountId: page.account_id, eventId, status: 'cancelled', now }, db)
+  } catch (err) {
+    // The appointment is still there: nothing was forfeited.
+    if (decided && dep) await setDecision(db, dep.id, dep.cancel_decision).catch(() => undefined)
+    throw err
+  }
+  try {
+    if (outcome === 'keep' && dep) await keepDeposit(db, dep)
+    else if (outcome === 'refund' || outcome === 'void') {
+      await settleOnCancel(db, deps, { accountId: page.account_id, eventId, actor: 'client', withinWindow })
+    }
+  } catch (err) {
+    // The appointment is cancelled and the decision is stored; the sweep finishes the refund / the charge removal.
+    console.error('[agendar] deposit settle failed (the sweep retries):', err instanceof Error ? err.name : 'error')
+  }
+  return { deposit: outcome === 'refund' ? 'refunded' : outcome === 'keep' ? 'kept' : outcome === 'void' ? 'voided' : 'none' }
+}
+
+/**
+ * The state of the deposit of one of the session's own appointments, for the Pix screen. While it is
+ * pending the charge is read again from the company's Asaas (so the screen changes even if the webhook is late).
+ */
+export async function clientDepositStatus(
+  db: SupabaseClient,
+  page: BookingPageRow,
+  session: BookingSession,
+  eventId: string,
+): Promise<{ deposit: DepositView; appointment: string } | null> {
+  let ev: CalendarEvent
+  try {
+    ev = await ownAppointment(db, page, session, eventId)
+  } catch (err) {
+    if (isAgendaError(err) && err.code === 'not_found') return null
+    throw err
+  }
+  let dep = await getDeposit(db, page.account_id, ev.id)
+  if (!dep) return null
+  // Asaas is read at most once every 8 s per deposit (a compare-and-swap claim); in between the stored state answers.
+  if (dep.status === 'pending' && (await claimCheck(db, dep, new Date()))) {
+    try {
+      await reconcileDeposit(db, depositDeps(), dep)
+    } catch (err) {
+      console.error('[agendar] deposit check failed:', err instanceof Error ? err.name : 'error')
+    }
+    dep = (await getDeposit(db, page.account_id, ev.id)) ?? dep
+  }
+  const current = await getAppointment(db, page.account_id, ev.id)
+  return { deposit: depositView(dep), appointment: (current?.status as string | undefined) ?? ev.status }
 }
 
 export async function rescheduleForClient(

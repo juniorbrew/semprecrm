@@ -17,8 +17,9 @@
 // that are due (GET /api/inbox/scheduled/cron, migration 092) and the outbound webhooks
 // that are due (GET /api/webhooks/cron, migration 093), the Meta Conversions API events
 // (GET /api/meta-capi/cron, migration 110) and the WhatsApp appointment
-// reminders that are due (GET /api/agenda/reminders/cron, migration 097), and every 6 h the Instagram token
-// renewal (GET /api/meta/messaging/cron, part B).
+// reminders that are due (GET /api/agenda/reminders/cron, migration 097; the same call also sweeps the
+// Pix deposits of the booking page every minute, migration 117: expired holds, refunds), and every 6 h
+// the Instagram token renewal (GET /api/meta/messaging/cron, part B).
 //
 // The calendar sync (Google / Outlook, POST /api/integrations/calendar/sync)
 // rides on the same loop but on its own, slower interval
@@ -100,7 +101,7 @@ function summarise(body) {
     if (i.errors) parts.push(`inactive_errors=${i.errors}`)
   }
   if (body.lead_events_purged != null) parts.push(`lead_events_purged=${body.lead_events_purged}`)
-  for (const k of ['advanced', 'timed_out', 'expired', 'runs', 'connections', 'synced', 'errors', 'revoked', 'claimed', 'replied', 'handoff', 'woken', 'warnings', 'breaches', 'notified', 'attempted', 'sent', 'skipped', 'failed', 'delivered', 'retrying', 'purged', 'refreshed', 'checked', 'sessions_purged', 'cancelled', 'paused']) {
+  for (const k of ['advanced', 'timed_out', 'expired', 'runs', 'connections', 'synced', 'errors', 'revoked', 'claimed', 'replied', 'handoff', 'woken', 'warnings', 'breaches', 'notified', 'attempted', 'sent', 'skipped', 'failed', 'delivered', 'retrying', 'purged', 'refreshed', 'checked', 'sessions_purged', 'cancelled', 'paused', 'kept', 'deposits_paid', 'deposit_errors', 'refund_failed']) {
     if (k in body) parts.push(`${k}=${body[k]}`)
   }
   return parts.join(' ')
