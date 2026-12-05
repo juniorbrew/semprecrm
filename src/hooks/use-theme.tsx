@@ -31,15 +31,18 @@ import {
  * this Provider mounts the page is already painted correctly. We just
  * read what's there and keep it in sync going forward.
  *
- * Persistence is localStorage only (device-scoped). A future
- * follow-up could mirror to `profiles.preferences` for cross-device
- * sync, but a per-device choice is also defensible — your phone may
- * deserve a different theme than your laptop.
+ * Persistence is localStorage only (device-scoped). The per-user
+ * saved color (COR PADRÃO) lives in `lib/themes` (keyed by
+ * account + user) and is replayed by the dashboard shell on login.
  */
 
 interface ThemeContextValue {
   theme: ThemeId;
-  setTheme: (next: ThemeId) => void;
+  /**
+   * Applies a theme. `remember: false` = just trying it (the picker
+   * preview): the boot script keeps the previous one on reload.
+   */
+  setTheme: (next: ThemeId, options?: { remember?: boolean }) => void;
   mode: Mode;
   setMode: (next: Mode) => void;
   toggleMode: () => void;
@@ -80,11 +83,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemeId>(readInitialTheme);
   const [mode, setModeState] = useState<Mode>(readInitialMode);
 
-  const setTheme = useCallback((next: ThemeId) => {
+  const setTheme = useCallback((next: ThemeId, options?: { remember?: boolean }) => {
     setThemeState(next);
     if (typeof document !== "undefined") {
       document.documentElement.dataset.theme = next;
     }
+    if (options?.remember === false) return;
     try {
       localStorage.setItem(STORAGE_KEY, next);
     } catch {

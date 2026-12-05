@@ -98,9 +98,8 @@ export function ResponseTimeChart({
             data={chartData}
             index="day"
             categories={[category]}
-            // 'violet' maps to Tailwind's `fill-violet-500` — matches
-            // the brand accent the hand-rolled bars used (#7c3aed).
-            colors={['violet']}
+            // Single series: follows the color theme (--chart-1).
+            colors={['primary']}
             valueFormatter={(value) => minutesAxisLabel(value, language)}
             showLegend={false}
             // Wide enough for "12,5 min" at the axis font size so the

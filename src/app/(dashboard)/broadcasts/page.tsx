@@ -14,11 +14,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Plus, Loader2, Trash2, Rows4, Search } from 'lucide-react';
+import { Plus, Loader2, Trash2, Rows4, Search, Radio } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/hooks/use-auth';
 import { useCan } from '@/hooks/use-can';
 import { useLanguage } from '@/hooks/use-language';
+import { PageHero } from '@/components/layout/page-hero';
+import { NAV_COPY } from '@/components/layout/nav-config';
 import { GatedButton } from '@/components/ui/gated-button';
 import { cn } from '@/lib/utils';
 import {
@@ -214,14 +216,15 @@ export default function BroadcastsPage() {
       )}
 
       {/* Header: title + count, one filled action */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">{copy.title}</h1>
-        {broadcasts.length > 0 && (
-          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold tabular-nums text-muted-foreground">
-            {broadcasts.length}
-          </span>
-        )}
-        <div className="ml-auto">
+      <PageHero
+        icon={Radio}
+        section={(NAV_COPY[language] ?? NAV_COPY['pt-BR']).sections.sales}
+        title={copy.title}
+        count={broadcasts.length}
+        description={language === 'pt-BR'
+            ? 'Envios em massa pelo WhatsApp e o resultado de cada um.'
+            : 'WhatsApp bulk sends and the result of each one.'}
+        actions={
           <GatedButton
             size="sm"
             canAct={canCreate}
@@ -231,8 +234,8 @@ export default function BroadcastsPage() {
             <Plus />
             {copy.newBroadcast}
           </GatedButton>
-        </div>
-      </div>
+        }
+      />
 
       {/* Search + status pills + density */}
       <div className="flex flex-wrap items-center gap-2">

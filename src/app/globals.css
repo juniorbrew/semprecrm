@@ -54,7 +54,7 @@
   --color-primary-soft-2: var(--primary-soft-2);
   /* Accent used as *text* on the mode's surface (text-primary-readable).
    * --primary is tuned as a button fill (white text on top), so as a
-   * foreground it can dip under WCAG 4.5:1 — violet on the dark
+   * foreground it can dip under WCAG 4.5:1 — a light accent on the dark
    * background reads 3.3:1. This mixes it toward the mode's contrast
    * pole; defined per MODE block below, resolves per accent at use time. */
   --color-primary-readable: var(--primary-readable);
@@ -71,162 +71,335 @@
  * THEMING — two orthogonal dimensions
  *
  *   1. MODE   (light / dark)  → neutral surfaces. Selected with
- *      `document.documentElement.dataset.mode`. Defaults to dark.
- *   2. ACCENT (violet / …)    → the primary color only. Selected
+ *      `document.documentElement.dataset.mode`. Defaults to light.
+ *   2. THEME (azul / …)       → the color palette. Selected
  *      with `document.documentElement.dataset.theme`.
  *
- * The two compose: any accent works in either mode. Neutral
- * tokens (background / card / border / muted / sidebar surfaces /
- * neutral charts / radius) live in the MODE blocks below; accent
- * tokens (--primary*, --ring, --chart-1, --sidebar-primary*,
- * --sidebar-ring) live in the ACCENT blocks. They set disjoint
- * variables, so cascade order between them doesn't matter.
+ * Each THEME block defines only its raw palette (--th-*); the MODE
+ * blocks map that palette to every app token (--primary, --nav-*,
+ * --zebra, --hero-*, …) once. A new theme is one palette block.
+ * Status colors (destructive, success, warning) never follow the theme.
  *
- * `:root` carries the dark-mode + violet defaults so a visitor
+ * `:root` carries the light-mode + azul defaults so a visitor
  * renders correctly before JS runs; the boot script in
- * layout.tsx replays the saved mode + accent before first paint.
- *
- * The three `--primary-*` extras (hover / soft / soft-2) feed
- * hovered primary buttons and tinted-primary surfaces (sidebar
- * active pill, validation badges).
- *
- * Token shapes come straight from the design handoff at
- * project/Color Themes.html — change one, change the other.
+ * layout.tsx replays the saved mode + theme before first paint.
  * ============================================================ */
 
-/* ---- MODE: neutral surfaces ---- */
+/* ---- THEME: raw palette only (--th-*) ----
+ * fill      = button fill under white text (AA 4.5:1)
+ * highlight = the light accent (dark-mode buttons, active pill)
+ * grad-*    = sidebar gradient (top → bottom)                     */
 
 :root,
-html[data-mode="dark"] {
-  --background: oklch(0.13 0.01 260);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.18 0.01 260);
-  --card-2: oklch(0.205 0.01 260);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.18 0.01 260);
-  --popover-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.22 0.01 260);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.22 0.01 260);
-  --muted-foreground: oklch(0.65 0.01 260);
-  --accent: oklch(0.22 0.01 260);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.28 0.01 260);
-  --input: oklch(0.28 0.01 260);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.16 0.01 260);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.22 0.01 260);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(0.28 0.01 260);
-  --primary-readable: color-mix(in oklch, var(--primary), white 25%);
+html[data-theme="azul"] {
+  --th-primary: #2563eb;
+  --th-fill: #2563eb;
+  --th-secondary: #3b82f6;
+  --th-highlight: #60a5fa;
+  --th-hover: #1d4ed8;
+  --th-soft: #eff6ff;
+  --th-grad-from: #1e40af;
+  --th-grad-to: #2563eb;
 }
 
+html[data-theme="verde"] {
+  --th-primary: #11833f;
+  --th-fill: #11833f;
+  --th-secondary: #16a34a;
+  --th-highlight: #4ade80;
+  --th-hover: #166534;
+  --th-soft: #f0fdf4;
+  --th-grad-from: #064e3b;
+  --th-grad-to: #11833f;
+}
+
+html[data-theme="azul-escuro"] {
+  --th-primary: #142d59;
+  --th-fill: #142d59;
+  --th-secondary: #1e3a8a;
+  --th-highlight: #60a5fa;
+  --th-hover: #102344;
+  --th-soft: #eff4fa;
+  --th-grad-from: #0b172d;
+  --th-grad-to: #142d59;
+}
+
+html[data-theme="vermelho"] {
+  --th-primary: #991b1b;
+  --th-fill: #991b1b;
+  --th-secondary: #b91c1c;
+  --th-highlight: #f87171;
+  --th-hover: #7f1d1d;
+  --th-soft: #fef2f2;
+  --th-grad-from: #450a0a;
+  --th-grad-to: #991b1b;
+}
+
+html[data-theme="laranja"] {
+  --th-primary: #c25b15;
+  /* #C25B15 under white text is 4.37:1 — one step darker reaches AA. */
+  --th-fill: #b4530f;
+  --th-secondary: #ea580c;
+  --th-highlight: #fb923c;
+  --th-hover: #9a3412;
+  --th-soft: #fff7ed;
+  --th-grad-from: #7c2d12;
+  --th-grad-to: #c25b15;
+}
+
+html[data-theme="preto"] {
+  --th-primary: #141414;
+  --th-fill: #141414;
+  --th-secondary: #292929;
+  --th-highlight: #60a5fa;
+  --th-hover: #404040;
+  --th-soft: #f5f5f5;
+  --th-grad-from: #000000;
+  --th-grad-to: #141414;
+}
+
+/* ---- MODE: palette → app tokens, written once per mode ---- */
+
+:root,
 html[data-mode="light"] {
-  --primary-readable: color-mix(in oklch, var(--primary), black 30%);
-  --background: oklch(0.99 0.002 260);
-  --foreground: oklch(0.21 0.01 260);
-  --card: oklch(1 0 0);
-  --card-2: oklch(0.985 0.002 260);
-  --card-foreground: oklch(0.21 0.01 260);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.21 0.01 260);
-  --secondary: oklch(0.967 0.003 260);
-  --secondary-foreground: oklch(0.25 0.01 260);
-  --muted: oklch(0.967 0.003 260);
-  --muted-foreground: oklch(0.52 0.015 260);
-  --accent: oklch(0.96 0.004 260);
-  --accent-foreground: oklch(0.25 0.01 260);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0.004 260);
-  --input: oklch(0.922 0.004 260);
-  --chart-2: oklch(0.6 0.1 260);
-  --chart-3: oklch(0.7 0.06 260);
-  --chart-4: oklch(0.8 0.04 260);
-  --chart-5: oklch(0.87 0.03 260);
+  color-scheme: light;
+  --background: color-mix(in srgb, var(--th-soft) 40%, #ffffff);
+  --foreground: #1e293b;
+  --card: #ffffff;
+  --card-2: #f4f6f9;
+  --card-foreground: #1e293b;
+  --popover: #ffffff;
+  --popover-foreground: #1e293b;
+  --secondary: #f4f6f9;
+  --secondary-foreground: #1e293b;
+  --muted: #f1f4f8;
+  --muted-foreground: #64748b;
+  --accent: var(--th-soft);
+  --accent-foreground: #1e293b;
+  --destructive: #dc2626;
+  --border: #dce3ec;
+  --input: #dce3ec;
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0.002 260);
-  --sidebar-foreground: oklch(0.21 0.01 260);
-  --sidebar-accent: oklch(0.96 0.004 260);
-  --sidebar-accent-foreground: oklch(0.25 0.01 260);
-  --sidebar-border: oklch(0.922 0.004 260);
+
+  --primary: var(--th-fill);
+  --primary-foreground: #ffffff;
+  --primary-hover: var(--th-hover);
+  --primary-soft: color-mix(in srgb, var(--th-secondary) 11%, transparent);
+  --primary-soft-2: color-mix(in srgb, var(--th-secondary) 19%, transparent);
+  --primary-readable: var(--th-fill);
+  --ring: var(--th-secondary);
+
+  --chart-1: var(--th-secondary);
+  --chart-2: color-mix(in srgb, var(--th-secondary) 70%, #94a3b8);
+  --chart-3: color-mix(in srgb, var(--th-secondary) 45%, #94a3b8);
+  --chart-4: color-mix(in srgb, var(--th-secondary) 25%, #cbd5e1);
+  --chart-5: #cbd5e1;
+
+  --sidebar: #ffffff;
+  --sidebar-foreground: #1e293b;
+  --sidebar-accent: var(--th-soft);
+  --sidebar-accent-foreground: #1e293b;
+  --sidebar-border: #dce3ec;
+  --sidebar-primary: var(--th-fill);
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-ring: var(--th-secondary);
+
+  /* navigation (sidebar + flyout) */
+  --nav-bg: linear-gradient(180deg, var(--th-grad-from) 0%, var(--th-grad-to) 100%);
+  --nav-flyout-bg: color-mix(in srgb, var(--th-grad-from) 92%, black);
+  --nav-fg: #ffffff;
+  --nav-fg-muted: rgb(255 255 255 / 0.8);
+  --nav-section: rgb(255 255 255 / 0.62);
+  --nav-hover: rgb(255 255 255 / 0.12);
+  --nav-open: rgb(255 255 255 / 0.08);
+  --nav-border: rgb(255 255 255 / 0.14);
+  --nav-active-bg: #ffffff;
+  --nav-active-fg: var(--th-hover);
+  --nav-active-glow: 0 6px 16px -8px rgb(0 0 0 / 0.55);
+
+  /* work tabs */
+  --tab-bg: #ffffff;
+  --tab-fg: #475569;
+  --tab-border: #dce3ec;
+  --tab-active-bg: linear-gradient(180deg, var(--th-secondary), var(--th-fill));
+  --tab-active-fg: #ffffff;
+  --tab-active-glow: 0 6px 14px -8px var(--th-fill);
+
+  /* tables */
+  --table-head-bg: linear-gradient(180deg, color-mix(in srgb, var(--th-secondary) 13%, white), color-mix(in srgb, var(--th-secondary) 8%, white));
+  --table-head-fg: color-mix(in srgb, var(--th-fill) 70%, #1e293b);
+  --zebra: color-mix(in srgb, var(--th-soft) 75%, #f4f6f9);
+  --row-hover: color-mix(in srgb, var(--th-secondary) 9%, transparent);
+
+  /* page hero */
+  --hero-bg: linear-gradient(100deg, #ffffff 35%, color-mix(in srgb, var(--th-secondary) 12%, white) 100%);
+  --hero-border: color-mix(in srgb, var(--th-secondary) 18%, #dce3ec);
+  --hero-icon-bg: linear-gradient(145deg, var(--th-secondary), var(--th-fill));
 }
 
-/* ---- ACCENT: primary color ---- */
+html[data-mode="dark"] {
+  color-scheme: dark;
+  --background: color-mix(in srgb, #0f172a 88%, var(--th-grad-from));
+  --foreground: #f1f5f9;
+  --card: color-mix(in srgb, #1e293b 90%, var(--th-grad-from));
+  --card-2: color-mix(in srgb, #253247 90%, var(--th-grad-from));
+  --card-foreground: #f1f5f9;
+  --popover: var(--card);
+  --popover-foreground: #f1f5f9;
+  --secondary: var(--card-2);
+  --secondary-foreground: #f1f5f9;
+  --muted: var(--card-2);
+  --muted-foreground: #94a3b8;
+  --accent: var(--card-2);
+  --accent-foreground: #f1f5f9;
+  --destructive: #ef4444;
+  --border: #334155;
+  --input: #334155;
+  --radius: 0.625rem;
 
-:root,
-html[data-theme="violet"] {
-  --primary: oklch(0.526 0.247 293);
-  --primary-foreground: oklch(0.985 0 0);
-  --primary-hover: oklch(0.6 0.22 293);
-  --primary-soft: oklch(0.526 0.247 293 / 0.12);
-  --primary-soft-2: oklch(0.526 0.247 293 / 0.2);
-  --ring: oklch(0.526 0.247 293);
-  --chart-1: oklch(0.526 0.247 293);
-  --sidebar-primary: oklch(0.526 0.247 293);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-ring: oklch(0.526 0.247 293);
+  --primary: var(--th-highlight);
+  --primary-foreground: #0b1220;
+  --primary-hover: color-mix(in srgb, var(--th-highlight) 85%, white);
+  --primary-soft: color-mix(in srgb, var(--th-highlight) 14%, transparent);
+  --primary-soft-2: color-mix(in srgb, var(--th-highlight) 22%, transparent);
+  --primary-readable: var(--th-highlight);
+  --ring: var(--th-highlight);
+
+  --chart-1: var(--th-highlight);
+  --chart-2: color-mix(in srgb, var(--th-highlight) 65%, #475569);
+  --chart-3: color-mix(in srgb, var(--th-highlight) 40%, #475569);
+  --chart-4: #475569;
+  --chart-5: #334155;
+
+  --sidebar: var(--card);
+  --sidebar-foreground: #f1f5f9;
+  --sidebar-accent: var(--card-2);
+  --sidebar-accent-foreground: #f1f5f9;
+  --sidebar-border: #334155;
+  --sidebar-primary: var(--th-highlight);
+  --sidebar-primary-foreground: #0b1220;
+  --sidebar-ring: var(--th-highlight);
+
+  --nav-bg: linear-gradient(180deg, color-mix(in srgb, var(--th-grad-from) 62%, #050a14) 0%, color-mix(in srgb, var(--th-grad-to) 38%, #0b1220) 100%);
+  --nav-flyout-bg: color-mix(in srgb, var(--th-grad-from) 45%, #050a14);
+  --nav-fg: #f1f5f9;
+  --nav-fg-muted: rgb(241 245 249 / 0.78);
+  --nav-section: rgb(241 245 249 / 0.55);
+  --nav-hover: rgb(255 255 255 / 0.08);
+  --nav-open: rgb(255 255 255 / 0.05);
+  --nav-border: rgb(255 255 255 / 0.1);
+  --nav-active-bg: var(--th-highlight);
+  --nav-active-fg: #0b1220;
+  --nav-active-glow: 0 0 18px -4px color-mix(in srgb, var(--th-highlight) 70%, transparent);
+
+  --tab-bg: var(--card);
+  --tab-fg: #cbd5e1;
+  --tab-border: #334155;
+  --tab-active-bg: linear-gradient(180deg, color-mix(in srgb, var(--th-highlight) 88%, white), var(--th-highlight));
+  --tab-active-fg: #0b1220;
+  --tab-active-glow: 0 0 16px -4px color-mix(in srgb, var(--th-highlight) 70%, transparent);
+
+  --table-head-bg: linear-gradient(180deg, color-mix(in srgb, var(--th-secondary) 50%, #0f172a), color-mix(in srgb, var(--th-secondary) 34%, #0f172a));
+  --table-head-fg: #f1f5f9;
+  --zebra: color-mix(in srgb, var(--th-secondary) 10%, var(--card));
+  --row-hover: color-mix(in srgb, var(--th-highlight) 12%, transparent);
+
+  --hero-bg: linear-gradient(100deg, var(--card) 35%, color-mix(in srgb, var(--th-secondary) 30%, var(--card)) 100%);
+  --hero-border: color-mix(in srgb, var(--th-highlight) 22%, #334155);
+  --hero-icon-bg: linear-gradient(145deg, var(--th-highlight), var(--th-secondary));
 }
 
-html[data-theme="emerald"] {
-  --primary: oklch(0.62 0.16 162);
-  --primary-foreground: oklch(0.16 0.02 162);
-  --primary-hover: oklch(0.68 0.15 162);
-  --primary-soft: oklch(0.62 0.16 162 / 0.12);
-  --primary-soft-2: oklch(0.62 0.16 162 / 0.22);
-  --ring: oklch(0.62 0.16 162);
-  --chart-1: oklch(0.62 0.16 162);
-  --chart-2: oklch(0.7 0.14 195);
-  --sidebar-primary: oklch(0.62 0.16 162);
-  --sidebar-primary-foreground: oklch(0.16 0.02 162);
-  --sidebar-ring: oklch(0.62 0.16 162);
+/* Preto Premium: its own identity — true black, neutral surfaces,
+ * light-blue highlights (not a dark-blue variant). */
+html[data-theme="preto"][data-mode="light"] {
+  --background: #ffffff;
+  --accent: #f5f5f5;
+  --primary-soft: color-mix(in srgb, var(--th-highlight) 14%, transparent);
+  --primary-soft-2: color-mix(in srgb, var(--th-highlight) 24%, transparent);
+  --ring: #2563eb;
+  --chart-1: #2563eb;
+  --nav-active-bg: var(--th-highlight);
+  --nav-active-fg: #0b1220;
+  --nav-active-glow: 0 0 18px -4px color-mix(in srgb, var(--th-highlight) 70%, transparent);
+  --tab-active-bg: linear-gradient(180deg, #292929, #0a0a0a);
+  --table-head-bg: linear-gradient(180deg, #f5f5f5, #ededed);
+  --table-head-fg: #141414;
+  --zebra: #f7f7f7;
+  --row-hover: color-mix(in srgb, #60a5fa 12%, transparent);
+  --hero-bg: linear-gradient(100deg, #ffffff 40%, #f1f1f1 100%);
+  --hero-border: #e5e5e5;
+  --hero-icon-bg: linear-gradient(145deg, #292929, #000000);
 }
 
-html[data-theme="cobalt"] {
-  --primary: oklch(0.585 0.2 254);
-  --primary-foreground: oklch(0.985 0 0);
-  --primary-hover: oklch(0.66 0.18 254);
-  --primary-soft: oklch(0.585 0.2 254 / 0.12);
-  --primary-soft-2: oklch(0.585 0.2 254 / 0.22);
-  --ring: oklch(0.585 0.2 254);
-  --chart-1: oklch(0.585 0.2 254);
-  --chart-2: oklch(0.7 0.15 220);
-  --sidebar-primary: oklch(0.585 0.2 254);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-ring: oklch(0.585 0.2 254);
+html[data-theme="preto"][data-mode="dark"] {
+  --background: #000000;
+  --card: #141414;
+  --card-2: #1c1c1c;
+  --muted-foreground: #a3a3a3;
+  --foreground: #f5f5f5;
+  --card-foreground: #f5f5f5;
+  --border: #303030;
+  --input: #303030;
+  --nav-bg: linear-gradient(180deg, #000000 0%, #0a0a0a 100%);
+  --nav-flyout-bg: #0d0d0d;
+  --nav-border: #262626;
+  --tab-fg: #d4d4d4;
+  --tab-border: #303030;
+  --table-head-bg: linear-gradient(180deg, #222222, #1a1a1a);
+  --zebra: #222222;
+  --chart-4: #404040;
+  --chart-5: #303030;
+  --hero-bg: linear-gradient(100deg, #141414 40%, #1f1f1f 100%);
+  --hero-border: #303030;
+  --hero-icon-bg: linear-gradient(145deg, #60a5fa, #2563eb);
 }
 
-html[data-theme="amber"] {
-  --primary: oklch(0.745 0.16 65);
-  --primary-foreground: oklch(0.18 0.03 65);
-  --primary-hover: oklch(0.8 0.15 65);
-  --primary-soft: oklch(0.745 0.16 65 / 0.12);
-  --primary-soft-2: oklch(0.745 0.16 65 / 0.22);
-  --ring: oklch(0.745 0.16 65);
-  --chart-1: oklch(0.745 0.16 65);
-  --chart-2: oklch(0.7 0.15 35);
-  --sidebar-primary: oklch(0.745 0.16 65);
-  --sidebar-primary-foreground: oklch(0.18 0.03 65);
-  --sidebar-ring: oklch(0.745 0.16 65);
+/* ---- Global work-area patterns ---- */
+
+@layer components {
+  /* Tables inside the app's work area: theme head + zebra rows.
+     `data-plain` opts a table out. */
+  [data-app-main] table:not([data-plain]) > thead > tr {
+    background: var(--table-head-bg);
+  }
+  [data-app-main] table:not([data-plain]) > thead th {
+    color: var(--table-head-fg);
+    font-weight: 600;
+  }
+  [data-app-main] table:not([data-plain]) > tbody > tr:nth-child(even) {
+    background-color: var(--zebra);
+  }
+  [data-app-main] table:not([data-plain]) > tbody > tr:hover {
+    background-color: var(--row-hover);
+  }
+
+  .page-hero {
+    background: var(--hero-bg);
+    border: 1px solid var(--hero-border);
+  }
+  .page-hero-icon {
+    background: var(--hero-icon-bg);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), 0 8px 18px -10px var(--primary);
+  }
+
+  .app-nav {
+    background: var(--nav-bg);
+    color: var(--nav-fg);
+  }
+  .app-nav-flyout {
+    background: var(--nav-flyout-bg);
+    color: var(--nav-fg);
+    border: 1px solid var(--nav-border);
+  }
 }
 
-html[data-theme="rose"] {
-  --primary: oklch(0.645 0.22 16);
-  --primary-foreground: oklch(0.985 0 0);
-  --primary-hover: oklch(0.71 0.2 16);
-  --primary-soft: oklch(0.645 0.22 16 / 0.12);
-  --primary-soft-2: oklch(0.645 0.22 16 / 0.22);
-  --ring: oklch(0.645 0.22 16);
-  --chart-1: oklch(0.645 0.22 16);
-  --chart-2: oklch(0.7 0.18 340);
-  --sidebar-primary: oklch(0.645 0.22 16);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-ring: oklch(0.645 0.22 16);
+@media (prefers-reduced-motion: reduce) {
+  .app-nav *,
+  .app-nav-flyout,
+  .app-worktabs * {
+    transition: none !important;
+    animation: none !important;
+  }
 }
 
 @layer base {

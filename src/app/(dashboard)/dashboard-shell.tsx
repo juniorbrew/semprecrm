@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AuthProvider, useAuth, useEntitlements } from "@/hooks/use-auth";
 import { Sidebar } from "@/components/layout/sidebar";
@@ -18,6 +18,10 @@ import { usePushRegistration } from "@/hooks/use-push-registration";
 import { ChatPresenceProvider } from "@/components/chat/presence-provider";
 import { brandingCssVars } from "@/lib/branding";
 import { getPageTitle } from "@/components/layout/header";
+import { WorkTabs } from "@/components/layout/work-tabs";
+import { NAV_ITEMS, isNavItemVisible } from "@/components/layout/nav-config";
+import { useTheme } from "@/hooks/use-theme";
+import { DEFAULT_THEME, readSavedTheme, resolveSavedTheme, subscribeSavedTheme, type ThemeId } from "@/lib/themes";
 import '@/lib/i18n-chunks/shell';
 import '@/lib/i18n-chunks/unmatched';
 
@@ -28,6 +32,7 @@ import '@/lib/i18n-chunks/unmatched';
 function DashboardShellInner({ children }: { children: React.ReactNode }) {
   const {
     user,
+    account,
     loading,
     profileLoading,
     accountRole,
@@ -69,6 +74,47 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
   // Push (spec round 2 §5): re-register /sw.js only for browsers that
   // already hold a subscription — Settings → Notificações does the opt-in.
   usePushRegistration();
+
+  // Saved color (COR PADRÃO) is per account + user: replay it when the
+  // signed-in owner changes, so one user's color never sticks to another.
+  const themeOwner = user && account ? `${account.id}:${user.id}` : null;
+  const { setTheme } = useTheme();
+  const savedTheme = useSyncExternalStore<ThemeId | null>(
+    subscribeSavedTheme,
+    () => readSavedTheme(themeOwner),
+    () => null,
+  );
+  useEffect(() => {
+    if (!themeOwner) return;
+    setTheme(resolveSavedTheme(themeOwner) ?? DEFAULT_THEME);
+  }, [themeOwner, setTheme]);
+
+  // Icons-only sidebar (lg+), remembered in this browser.
+  // The shell renders only on the client (after auth), so storage is readable here.
+  const [navCollapsed, setNavCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("wacrm.nav.collapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleNavCollapsed = useCallback(() => {
+    setNavCollapsed((prev) => {
+      try {
+        localStorage.setItem("wacrm.nav.collapsed", prev ? "0" : "1");
+      } catch {
+        // private browsing
+      }
+      return !prev;
+    });
+  }, []);
+
+  // Items the user can open — the tab bar shows only these.
+  const tabItems = useMemo(
+    () => NAV_ITEMS.filter((item) => isNavItemVisible(item, { entitlementsReady, modules, accountRole })),
+    [entitlementsReady, modules, accountRole],
+  );
+  const homeHref = tabItems.some((item) => item.href === "/dashboard") ? "/dashboard" : null;
 
   // Sidebar drawer state — only used on mobile. On lg+ the sidebar is
   // always visible and this stays at `false` (ignored by the component).
@@ -131,14 +177,31 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
     // open no channel.
     <ChatPresenceProvider enabled={entitlementsReady && modules.internal_chat}>
       <div className="flex h-screen overflow-hidden bg-background" style={brandStyle}>
-        <Sidebar open={sidebarOpen} onClose={closeSidebar} />
-        <div className="flex flex-1 flex-col overflow-hidden">
-          <Header onOpenSidebar={() => setSidebarOpen(true)} onOpenPalette={() => setPaletteOpen(true)} />
+        <Sidebar
+          open={sidebarOpen}
+          onClose={closeSidebar}
+          collapsed={navCollapsed}
+          onToggleCollapsed={toggleNavCollapsed}
+          themeOwner={themeOwner}
+          savedTheme={savedTheme}
+        />
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <Header
+            onOpenSidebar={() => setSidebarOpen(true)}
+            onOpenPalette={() => setPaletteOpen(true)}
+            tabs={
+              <Suspense fallback={null}>
+                <WorkTabs items={tabItems} homeHref={homeHref} owner={themeOwner} />
+              </Suspense>
+            }
+          />
           <MfaRequiredNotice compact />
           {entitlementsReady ? <ReadOnlyBanner /> : null}
           <InstallAppBanner />
           {/* Thinner horizontal padding on mobile so cards have room to breathe. */}
-          <main className="flex-1 overflow-y-auto p-4 sm:p-6">{children}</main>
+          <main id="main-content" data-app-main className="flex-1 overflow-y-auto p-4 sm:p-6">
+            {children}
+          </main>
         </div>
       </div>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />

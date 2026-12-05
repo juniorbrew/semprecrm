@@ -46,6 +46,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useLanguage } from "@/hooks/use-language";
 import { createClient } from "@/lib/supabase/client";
+import { useUnsavedChanges } from "@/lib/unsaved-changes";
 
 import {
   validateFlowForActivation,
@@ -343,22 +344,9 @@ export function FlowEditorProvider({
     [],
   );
 
-  // Browser-level reload / tab-close / external-link guard. SPA
-  // navigation (sidebar links, back button) isn't covered — Next 16
-  // routes through the App Router and beforeunload doesn't fire on
-  // client-side route changes. That's a follow-up; this catches the
-  // accidental refresh / closed-window class of data loss.
-  useEffect(() => {
-    if (!dirty) return;
-    const handler = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      // Modern browsers ignore the return value but require something
-      // truthy to actually show the native prompt.
-      e.returnValue = "";
-    };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [dirty]);
+  // Unsaved edits: the browser asks before reload / window close, and the
+  // sidebar and work tabs ask before leaving this screen.
+  useUnsavedChanges(dirty);
 
   // ---- Validation ----
   const issues = useMemo<ValidationIssue[]>(

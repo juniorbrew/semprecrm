@@ -133,12 +133,15 @@ describe("isNavActive / activeInboxShortcut", () => {
 });
 
 describe("Sidebar", () => {
-  it("renders brand-coloured section labels", () => {
+  it("renders theme-coloured section rows", () => {
     const html = renderToString(<Sidebar />);
     for (const label of ["Atendimento", "Vendas", "Automação", "Trabalho"]) {
       expect(html).toContain(label);
     }
-    expect(html).toMatch(/id="nav-section-service"[^>]*text-primary/);
+    for (const section of ["service", "sales", "automation", "work"]) {
+      const row = html.match(new RegExp(`<button[^>]*data-section="${section}"[^>]*>`))?.[0] ?? "";
+      expect(row).toContain("text-[var(--nav-section)]");
+    }
   });
 
   it("marks the active row with aria-current and the tinted accent", () => {
@@ -146,10 +149,13 @@ describe("Sidebar", () => {
     const html = renderToString(<Sidebar />);
     const active = linkTag(html, "/contacts");
     expect(active).toContain('aria-current="page"');
-    expect(active).toContain("bg-primary/13");
-    expect(active).toContain("shadow-[inset_2px_0_0_var(--primary)]");
-    expect(active).toContain("focus-visible:ring-3");
+    expect(active).toContain('data-active="true"');
+    expect(active).toContain("bg-[var(--nav-active-bg)]");
+    expect(active).toContain("text-[var(--nav-active-fg)]");
+    expect(active).toContain("focus-visible:ring-2");
     expect(linkTag(html, "/inbox")).not.toContain("aria-current");
+    // The parent section of the active page is flagged too.
+    expect(html).toMatch(/data-section="service"[^>]*data-has-active="true"/);
   });
 
   it("hides Relatórios for an agent", () => {
@@ -178,9 +184,11 @@ describe("Sidebar", () => {
     expect(linkTag(html, "/inbox?tab=mine")).not.toContain("aria-current");
   });
 
-  it("shows the inbox unread total as a primary pill", () => {
+  it("shows the inbox unread total as a highlight pill", () => {
+    state.pathname = "/inbox";
     expect(renderToString(<Sidebar />)).not.toContain("nav-inbox-unread");
     state.unread = 5;
-    expect(renderToString(<Sidebar />)).toMatch(/nav-inbox-unread"[^>]*bg-primary text-primary-foreground[^>]*>5</);
+    const html = renderToString(<Sidebar />);
+    expect(html).toMatch(/nav-inbox-unread"[^>]*bg-\[var\(--th-highlight\)\] text-\[#0b1220\][^>]*>5</);
   });
 });

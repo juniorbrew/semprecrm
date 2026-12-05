@@ -36,6 +36,8 @@ import {
 } from '@/lib/automations/templates';
 import { cn } from '@/lib/utils';
 import { useLanguage } from '@/hooks/use-language';
+import { PageHero } from '@/components/layout/page-hero';
+import { NAV_COPY } from '@/components/layout/nav-config';
 import { localizeAutomationTemplate } from '@/lib/automations/templates';
 import { findDuplicateAutomations } from '@/lib/automations/duplicates';
 import {
@@ -197,14 +199,15 @@ export default function AutomationsPage() {
   return (
     <div className="space-y-6">
       {/* Header: title + count, one filled action */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">{copy.title}</h1>
-        {automations.length > 0 && (
-          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold tabular-nums text-muted-foreground">
-            {automations.length}
-          </span>
-        )}
-        <div className="ml-auto flex items-center gap-1.5">
+      <PageHero
+        icon={Zap}
+        section={(NAV_COPY[language] ?? NAV_COPY['pt-BR']).sections.automation}
+        title={copy.title}
+        count={automations.length}
+        description={language === 'pt-BR'
+            ? 'Regras que respondem, distribuem e etiquetam conversas sozinhas.'
+            : 'Rules that reply, assign and tag conversations on their own.'}
+        actions={<>
           {automations.length > 0 && (
             <button
               type="button"
@@ -232,8 +235,8 @@ export default function AutomationsPage() {
             <Plus />
             {copy.newAutomation}
           </GatedButton>
-        </div>
-      </div>
+        </>}
+      />
 
       {showTemplates && (
         <section>

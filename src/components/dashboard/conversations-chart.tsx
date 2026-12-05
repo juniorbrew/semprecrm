@@ -38,6 +38,9 @@ const DEFAULT_W = 760
 const DEFAULT_H = 240
 const MIN_H = 240
 const PADDING = { top: 16, right: 16, bottom: 28, left: 40 }
+// Outgoing follows the color theme; incoming stays neutral slate.
+const OUTGOING_COLOR = 'var(--chart-1)'
+const INCOMING_COLOR = '#64748b'
 
 export function ConversationsChart({ series, loading, range, onRangeChange }: ConversationsChartProps) {
   const { t, language } = useLanguage()
@@ -109,8 +112,8 @@ export function ConversationsChart({ series, loading, range, onRangeChange }: Co
       </div>
 
       <footer className="flex items-center gap-4 border-t border-border px-5 py-3 text-xs text-muted-foreground">
-        <LegendDot color="#3b82f6" label={t('Incoming')} />
-        <LegendDot color="#7c3aed" label={t('Outgoing')} />
+        <LegendDot color={INCOMING_COLOR} label={t('Incoming')} />
+        <LegendDot color={OUTGOING_COLOR} label={t('Outgoing')} />
       </footer>
     </section>
   )
@@ -282,11 +285,11 @@ function LineSvg({
           ) : null,
         )}
 
-        {/* Outgoing polyline (violet) */}
+        {/* Outgoing polyline (theme color) */}
         <path
           d={outgoingPath}
           fill="none"
-          stroke="#7c3aed"
+          stroke={OUTGOING_COLOR}
           strokeWidth={2}
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -295,7 +298,7 @@ function LineSvg({
         <path
           d={incomingPath}
           fill="none"
-          stroke="#3b82f6"
+          stroke={INCOMING_COLOR}
           strokeWidth={2}
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -312,8 +315,8 @@ function LineSvg({
               stroke="var(--muted-foreground)"
               strokeDasharray="3 3"
             />
-            <circle cx={hoverX} cy={yFor(data[hover.idx].incoming)} r={3.5} fill="#3b82f6" />
-            <circle cx={hoverX} cy={yFor(data[hover.idx].outgoing)} r={3.5} fill="#7c3aed" />
+            <circle cx={hoverX} cy={yFor(data[hover.idx].incoming)} r={3.5} fill={INCOMING_COLOR} />
+            <circle cx={hoverX} cy={yFor(data[hover.idx].outgoing)} r={3.5} fill={OUTGOING_COLOR} />
           </g>
         )}
       </svg>

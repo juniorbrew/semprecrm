@@ -3,9 +3,10 @@
 import type { ReactNode } from 'react';
 import { Check, Moon, Sun } from 'lucide-react';
 
+import { useAuth } from '@/hooks/use-auth';
 import { useTheme } from '@/hooks/use-theme';
 import { useLanguage } from '@/hooks/use-language';
-import { MODES, THEMES } from '@/lib/themes';
+import { MODES, THEMES, writeSavedTheme } from '@/lib/themes';
 import { cn } from '@/lib/utils';
 import { SettingsGroup } from './settings-group';
 import { SettingsPanelHead } from './settings-panel-head';
@@ -18,9 +19,13 @@ import { SettingsPanelHead } from './settings-panel-head';
  * change is a single attribute swap on <html>, nothing to roll back.
  * Persistence: localStorage only (device-scoped). The boot script in
  * layout.tsx replays the choices before first paint on later loads.
+ * A color picked here is also this user's saved color (COR PADRÃO),
+ * the one the shell replays on sign-in.
  */
 export function AppearancePanel() {
   const { theme, setTheme, mode, setMode } = useTheme();
+  const { user, account } = useAuth();
+  const owner = user && account ? `${account.id}:${user.id}` : null;
   const { language, setLanguage, t } = useLanguage();
   return (
     <section className="max-w-2xl">
@@ -79,7 +84,10 @@ export function AppearancePanel() {
                 <li key={th.id}>
                   <button
                     type="button"
-                    onClick={() => setTheme(th.id)}
+                    onClick={() => {
+                      setTheme(th.id);
+                      writeSavedTheme(owner, th.id);
+                    }}
                     aria-pressed={isActive}
                     aria-label={`${t('Use theme')} ${t(th.name)}`}
                     className={cn(

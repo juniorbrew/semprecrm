@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { ChevronLeft, ChevronRight, Loader2, Plus, Rows4, Search, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, Plus, Rows4, Search, Trash2, Building2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { CompanyDetailSheet } from '@/components/companies/company-detail-sheet';
@@ -29,6 +29,8 @@ import { Input } from '@/components/ui/input';
 import { useAuth } from '@/hooks/use-auth';
 import { useCan } from '@/hooks/use-can';
 import { useLanguage } from '@/hooks/use-language';
+import { PageHero } from '@/components/layout/page-hero';
+import { NAV_COPY } from '@/components/layout/nav-config';
 import { AUDIT_ACTIONS } from '@/lib/audit';
 import { recordAudit } from '@/lib/audit-client';
 import {
@@ -213,20 +215,21 @@ export default function CompaniesPage() {
   return (
     <div className="space-y-4">
       {/* Header: title + count, one filled action */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">{copy.title}</h1>
-        {total > 0 && (
-          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold tabular-nums text-muted-foreground">
-            {total}
-          </span>
-        )}
-        <div className="ml-auto flex items-center gap-1.5">
+      <PageHero
+        icon={Building2}
+        section={(NAV_COPY[language] ?? NAV_COPY['pt-BR']).sections.sales}
+        title={copy.title}
+        count={total}
+        description={language === 'pt-BR'
+            ? 'Empresas clientes e os contatos e negócios ligados a cada uma.'
+            : 'Customer companies and the contacts and deals linked to each.'}
+        actions={
           <GatedButton size="sm" canAct={canEdit} gateReason="add companies" onClick={openCreate}>
             <Plus />
             {copy.newCompany}
           </GatedButton>
-        </div>
-      </div>
+        }
+      />
 
       {/* Search + density */}
       <div className="flex flex-wrap items-center gap-2">

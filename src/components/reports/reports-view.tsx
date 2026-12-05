@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Download } from "lucide-react";
+import { BarChart3, Download } from "lucide-react";
 
 import { useAuth } from "@/hooks/use-auth";
 import { useCan } from "@/hooks/use-can";
 import { useConversationCategories } from "@/hooks/use-conversation-categories";
 import { useLanguage } from "@/hooks/use-language";
+import { PageHero } from "@/components/layout/page-hero";
+import { NAV_COPY } from "@/components/layout/nav-config";
 import { useTeams } from "@/hooks/use-teams";
 import { safeTimezone } from "@/lib/calendar/range";
 import { createClient } from "@/lib/supabase/client";
@@ -146,22 +148,24 @@ export function ReportsView() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-8 p-4 sm:p-6" data-no-translate>
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">{copy.title}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{copy.intro}</p>
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={!periodOk}
-          render={<a href={exportHref} download />}
-          nativeButton={false}
-        >
-          <Download aria-hidden />
-          {copy.export}
-        </Button>
-      </div>
+      <PageHero
+        icon={BarChart3}
+        section={(NAV_COPY[language] ?? NAV_COPY["pt-BR"]).sections.service}
+        title={copy.title}
+        description={copy.intro}
+        actions={
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!periodOk}
+            render={<a href={exportHref} download />}
+            nativeButton={false}
+          >
+            <Download aria-hidden />
+            {copy.export}
+          </Button>
+        }
+      />
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex flex-wrap items-center gap-1.5">
