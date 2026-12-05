@@ -11,7 +11,7 @@ const h = vi.hoisted(() => ({
   buy: vi.fn(),
   own: vi.fn(),
   catalog: vi.fn(),
-  limited: vi.fn((..._a: unknown[]) => null),
+  limited: vi.fn<(...args: unknown[]) => null>(() => null),
   mine: vi.fn(),
 }));
 
