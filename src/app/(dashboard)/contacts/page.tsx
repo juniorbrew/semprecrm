@@ -30,8 +30,10 @@ import {
   SlidersHorizontal,
   Ban,
   Rows4,
+  Users,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { PageHero } from '@/components/layout/page-hero';
 import { useAuth } from '@/hooks/use-auth';
 import {
   CONTACTS_COPY,
@@ -367,15 +369,17 @@ export default function ContactsPage() {
 
   return (
     <div className="space-y-4">
-      {/* Header: title + count, one filled action */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">{copy.title}</h1>
-        {totalCount > 0 && (
-          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold tabular-nums text-muted-foreground">
-            {totalCount}
-          </span>
-        )}
-        <div className="ml-auto flex items-center gap-1.5">
+      <PageHero
+        icon={Users}
+        section={language === 'pt-BR' ? 'Atendimento' : 'Service'}
+        title={copy.title}
+        count={totalCount}
+        description={
+          language === 'pt-BR'
+            ? 'Clientes e leads que falaram com sua empresa, com etiquetas e origem.'
+            : 'Customers and leads who talked to your business, with tags and source.'
+        }
+        actions={<>
           {canEditSettings && (
             <Button
               variant="ghost"
@@ -409,8 +413,8 @@ export default function ContactsPage() {
             <Plus />
             {copy.newContact}
           </GatedButton>
-        </div>
-      </div>
+        </>}
+      />
 
       {/* Search + filter pill + density */}
       <div className="flex flex-wrap items-center gap-2">

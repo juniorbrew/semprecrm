@@ -36,6 +36,7 @@ vi.mock('@/lib/sales-goals/data', async (importOriginal) => {
 vi.mock('@/lib/sales-forecast/data', () => ({ fetchSalesForecast: h.forecast }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
+import { currentMonth } from '@/lib/sales-goals/pace'
 import { SalesGoalsCard } from './sales-goals-card'
 
 const company = { scope: 'account', team_id: null, user_id: null, metric: 'won_value', target: 10000, achieved: 2500, since: '2026-09-01' }
@@ -157,7 +158,8 @@ describe('SalesGoalsCard', () => {
 
   describe('Previsão do mês', () => {
     const frow = (assigned_to: string | null, won: number, weighted: number) => ({
-      month: '2026-11-01', assigned_to, won_value: won, weighted_value: weighted, best_case_value: 0,
+      // The card asks for the current month; the rows must be of that month.
+      month: currentMonth('America/Sao_Paulo'), assigned_to, won_value: won, weighted_value: weighted, best_case_value: 0,
       open_count: 0, overdue_count: 0, overdue_value: 0, other_currency_count: 0,
     })
 

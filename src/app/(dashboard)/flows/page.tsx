@@ -11,6 +11,7 @@ import {
   UserPlus,
   FileText,
   Rows4,
+  Workflow,
 } from "lucide-react";
 
 import { useCan } from "@/hooks/use-can";
@@ -28,6 +29,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/hooks/use-language";
+import { PageHero } from "@/components/layout/page-hero";
+import { NAV_COPY } from "@/components/layout/nav-config";
 import { translateLiteral } from "@/lib/i18n-runtime";
 import { getFlowTemplate, localizeFlowTemplate } from "@/lib/flows/templates";
 import {
@@ -227,14 +230,15 @@ export default function FlowsPage() {
   return (
     <div className="space-y-4">
       {/* Header: title + count, one filled action */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">{copy.title}</h1>
-        {flows.length > 0 && (
-          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold tabular-nums text-muted-foreground">
-            {flows.length}
-          </span>
-        )}
-        <div className="ml-auto flex items-center gap-1.5">
+      <PageHero
+        icon={Workflow}
+        section={(NAV_COPY[language] ?? NAV_COPY["pt-BR"]).sections.automation}
+        title={copy.title}
+        count={flows.length}
+        description={language === "pt-BR"
+            ? "Fluxos de conversa em etapas para atender sem intervenção."
+            : "Step-by-step conversation flows that handle chats without intervention."}
+        actions={<>
           {flows.length > 0 && (
             <button
               type="button"
@@ -262,8 +266,8 @@ export default function FlowsPage() {
             <Plus />
             {copy.newFlow}
           </GatedButton>
-        </div>
-      </div>
+        </>}
+      />
 
       {flows.length === 0 ? (
         <div className="max-w-md py-10">

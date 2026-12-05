@@ -1,10 +1,14 @@
 import {
   BarChart3,
+  Blocks,
   Bot,
+  Briefcase,
   Building2,
   CalendarDays,
   CheckSquare,
   GitBranch,
+  HandCoins,
+  Headset,
   LayoutDashboard,
   MessageSquare,
   MessagesSquare,
@@ -23,6 +27,14 @@ import type { Module } from "@/lib/plans";
 export type NavSectionId = "service" | "sales" | "automation" | "work";
 
 export const NAV_SECTIONS: NavSectionId[] = ["service", "sales", "automation", "work"];
+
+/** Icon of each parent row in the sidebar (and its flyout header). */
+export const NAV_SECTION_ICONS: Record<NavSectionId, typeof LayoutDashboard> = {
+  service: Headset,
+  sales: HandCoins,
+  automation: Blocks,
+  work: Briefcase,
+};
 
 export interface NavItem {
   href: string;
