@@ -53,6 +53,8 @@ export function BookingApp({ page, arrival }: { page: PublicPage; arrival: { goo
   const [checked, setChecked] = useState(false)
   // Services a valid package covers: no deposit step for them. Read again whenever the customer comes back to "Agendar".
   const [covered, setCovered] = useState<string[]>([])
+  // A booking holds a session: what is covered changes, so read it again.
+  const [coverVersion, setCoverVersion] = useState(0)
   useEffect(() => {
     if (tab !== 'book') return
     let alive = true
@@ -62,7 +64,7 @@ export function BookingApp({ page, arrival }: { page: PublicPage; arrival: { goo
     return () => {
       alive = false
     }
-  }, [tab, page.slug, session])
+  }, [tab, page.slug, session, coverVersion])
   useEffect(() => {
     if (arrival.google || arrival.error) window.history.replaceState(null, '', window.location.pathname)
     api<{ session: SessionInfo | null }>(page.slug, '').then((r) => {
@@ -119,6 +121,7 @@ export function BookingApp({ page, arrival }: { page: PublicPage; arrival: { goo
               session={session}
               ready={checked}
               covered={covered}
+              onBooked={() => setCoverVersion((v) => v + 1)}
               arrival={arrival}
               onSignedIn={onSignedIn}
               onSeeMine={seeMine}
@@ -176,11 +179,13 @@ function BookFlow({
   session,
   ready,
   covered,
+  onBooked,
   arrival,
   onSignedIn,
   onSeeMine,
 }: {
   covered: string[]
+  onBooked: () => void
   page: PublicPage
   session: SessionInfo | null
   /** The session check finished (until then nobody knows whether the customer is signed in). */
@@ -209,6 +214,9 @@ function BookFlow({
   const keyRef = useRef<{ startsAt: string; key: string } | null>(null)
   const inFlight = useRef(false)
 
+  // `coveredNow`: read right after signing in (the list the page holds is from before the customer was known).
+  const [coveredNow, setCoveredNow] = useState<string[] | null>(null)
+
   const pros = useMemo(
     () => (service ? page.resources.filter((r) => service.resource_ids.includes(r.id)) : []),
     [page.resources, service],
@@ -235,6 +243,8 @@ function BookFlow({
           // nothing saved
         }
         if (details && session) onSignedIn({ ...session, needs_phone: false })
+        setCoveredNow(null)
+        onBooked()
         setBooked({ starts_at: r.data.starts_at, id: r.data.id ?? null })
         if (r.data.deposit?.status === 'pending' && r.data.id) {
           setPix(r.data.deposit)
@@ -264,10 +274,10 @@ function BookFlow({
       }
       // Anything else with details: stay on the form, where the error shows.
     },
-    [onSignedIn, page.slug, resourceId, service, session],
+    [onBooked, onSignedIn, page.slug, resourceId, service, session],
   )
 
-  const needsDeposit = (service?.deposit_cents ?? 0) > 0 && !(service && covered.includes(service.id))
+  const needsDeposit = (service?.deposit_cents ?? 0) > 0 && !(service && (coveredNow ?? covered).includes(service.id))
 
   const pickSlot = (s: Slot) => {
     setSlot(s)
@@ -487,12 +497,19 @@ function BookFlow({
             onSignedIn(info)
             if (info.needs_phone) {
               setStep('details')
-            } else if (needsDeposit) {
-              setStep('deposit')
-            } else {
-              setStep('time')
-              void book(slot)
+              return
             }
+            // A package the customer already has may cover this service: ask the server before deciding on the deposit.
+            void api<{ covered?: string[] }>(page.slug, '').then((r) => {
+              const list = r.data.covered ?? []
+              setCoveredNow(list)
+              if ((service.deposit_cents ?? 0) > 0 && !list.includes(service.id)) {
+                setStep('deposit')
+              } else {
+                setStep('time')
+                void book(slot)
+              }
+            })
           }}
         />
       )}
