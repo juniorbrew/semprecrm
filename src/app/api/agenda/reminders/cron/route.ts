@@ -6,6 +6,7 @@ import { runReminderDispatch } from '@/lib/agenda/reminders'
 import { supabaseAdmin } from '@/lib/automations/admin-client'
 import { defaultDeps, sweepDeposits, type SweepResult } from '@/lib/booking-deposits/service'
 import { sweepPackages, type PackageSweepResult } from '@/lib/booking-packages/payments'
+import { sweepSubscriptions, type SubscriptionSweepResult } from '@/lib/booking-subscriptions/payments'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,6 +20,8 @@ export const dynamic = 'force-dynamic'
  * deleted in the company's Asaas and their appointment cancelled, refunds are finished. It rides here so
  * the VPS needs no new cron path; a failure of one half never stops the other.
  * The package sweep (migration 120) rides along: a Pix package not paid in time is read, deleted in Asaas and cancelled.
+ * So does the subscription sweep (migration 121): a first Pix not paid in time is deleted and cancelled, an Asaas cancel that did not
+ * go through is retried, and a mensalidade the webhook missed is looked for.
  */
 export async function GET(request: Request) {
   const expected = process.env.AUTOMATION_CRON_SECRET
@@ -50,8 +53,14 @@ export async function GET(request: Request) {
   } catch (err) {
     console.error('[booking-packages] sweep failed:', err instanceof Error ? err.message : err)
   }
-  if (failed) return NextResponse.json({ error: 'reminder dispatch failed', ...(deposits ?? {}), ...(packages ?? {}) }, { status: 500 })
-  return NextResponse.json({ ...reminders, ...(deposits ?? {}), ...(packages ?? {}) })
+  let subscriptions: SubscriptionSweepResult | null = null
+  try {
+    subscriptions = await sweepSubscriptions(db, defaultDeps(), 50, 10_000)
+  } catch (err) {
+    console.error('[booking-subscriptions] sweep failed:', err instanceof Error ? err.message : err)
+  }
+  if (failed) return NextResponse.json({ error: 'reminder dispatch failed', ...(deposits ?? {}), ...(packages ?? {}), ...(subscriptions ?? {}) }, { status: 500 })
+  return NextResponse.json({ ...reminders, ...(deposits ?? {}), ...(packages ?? {}), ...(subscriptions ?? {}) })
 }
 
 export const POST = GET
