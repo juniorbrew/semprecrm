@@ -85,7 +85,7 @@ export function decideSubscriptionPayment(row: SubscriptionIdentity, payment: As
 // ------------------------------------------------------------
 
 export type SubscriptionStatus = 'pending' | 'active' | 'cancel_pending' | 'cancelled'
-export type SubscriptionState = 'pending' | 'active' | 'late' | 'ending' | 'cancelled'
+export type SubscriptionState = 'pending' | 'active' | 'late' | 'ending' | 'cancelling' | 'cancelled'
 
 export function subscriptionState(sub: { status: SubscriptionStatus; current_period_end: string | null }, now: Date): SubscriptionState {
   const running = !!sub.current_period_end && Date.parse(sub.current_period_end) > now.getTime()
@@ -94,6 +94,9 @@ export function subscriptionState(sub: { status: SubscriptionStatus; current_per
       return 'pending'
     case 'active':
       return running ? 'active' : 'late'
+    case 'cancel_pending':
+      // Asked to cancel, Asaas has not confirmed yet (the sweep keeps trying): still being charged there until it does.
+      return 'cancelling'
     default:
       // Cancelled, but the month already paid keeps its sessions until it ends.
       return running ? 'ending' : 'cancelled'

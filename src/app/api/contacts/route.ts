@@ -83,7 +83,9 @@ export async function DELETE(request: Request) {
             error:
               err.code === 'not_found'
                 ? 'Contato não encontrado.'
-                : 'Não foi possível remover todos os dados do contato (mídias). Ele não foi excluído; tente novamente.',
+                : err.code === 'live_subscription'
+                  ? err.message
+                  : 'Não foi possível remover todos os dados do contato (mídias). Ele não foi excluído; tente novamente.',
           })
         } else {
           console.error('[DELETE /api/contacts] failed:', id, err)
@@ -92,7 +94,8 @@ export async function DELETE(request: Request) {
       }
     }
 
-    return NextResponse.json({ deleted, failed }, { status: failed.length > 0 && deleted.length === 0 ? 500 : 200 })
+    const status = failed.length === 0 || deleted.length > 0 ? 200 : failed.every((f) => f.code === 'live_subscription') ? 409 : 500
+    return NextResponse.json({ deleted, failed }, { status })
   } catch (err) {
     return toErrorResponse(err)
   }

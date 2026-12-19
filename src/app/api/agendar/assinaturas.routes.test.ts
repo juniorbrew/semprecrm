@@ -139,6 +139,11 @@ describe('POST /assinaturas/[id]/cancelar', () => {
     expect(h.cancel).toHaveBeenCalledWith(expect.anything(), expect.anything(), { accountId: 'acc-a', id: SUB, contactId: 'contact-1' });
   });
 
+  it('tells the screen when Asaas has not confirmed yet (state pending)', async () => {
+    h.cancel.mockResolvedValueOnce('pending');
+    expect(await (await postCancel(req('POST', {}), oneCtx(SUB))).json()).toEqual({ ok: true, state: 'pending' });
+  });
+
   it('still works when the page is not fully usable (the customer can always stop being charged)', async () => {
     h.state = 'unavailable';
     expect((await postCancel(req('POST', {}), oneCtx(SUB))).status).toBe(200);

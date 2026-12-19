@@ -35,6 +35,7 @@ const TONE: Record<SubscriptionState, string> = {
   pending: "bg-amber-500/10 text-amber-700 dark:text-amber-300",
   late: "bg-destructive/10 text-destructive",
   ending: "bg-muted text-muted-foreground",
+  cancelling: "bg-amber-500/10 text-amber-700 dark:text-amber-300",
   cancelled: "bg-muted text-muted-foreground",
 };
 
@@ -97,6 +98,7 @@ export function SubscriptionsSection({ services }: { services: AgendaService[] }
     pending: t("Waiting for the first payment"),
     late: t("Late"),
     ending: t("Cancelled, paid month still valid"),
+    cancelling: t("Cancellation requested, confirming with Asaas"),
     cancelled: t("Cancelled"),
   };
 
@@ -203,7 +205,7 @@ export function SubscriptionsSection({ services }: { services: AgendaService[] }
                   <span>{`${brl(s.price_cents)}${t("/month")}`}</span>
                   <span>{s.source === "pix" ? t("Pix online") : t("Counter")}</span>
                   {s.current_period_end && s.state !== "cancelled" && (
-                    <span>{`${s.state === "ending" ? t("Valid until") : t("Next due date")} ${date(s.current_period_end)}`}</span>
+                    <span>{`${s.state === "ending" || s.state === "cancelling" ? t("Valid until") : t("Next due date")} ${date(s.current_period_end)}`}</span>
                   )}
                   <span>{`${t("Sold on")} ${date(s.sold_at)}`}</span>
                 </p>
@@ -287,8 +289,10 @@ function CancelPanel({ id, onDone, onKeep }: { id: string; onDone: () => void; o
     setBusy(true);
     setError(null);
     try {
-      await agendaFetch(`/api/agenda/assinaturas/assinantes/${id}/cancelar`, { method: "POST", body: JSON.stringify({ reason: reason.trim() }) });
-      toast.success(t("Subscription cancelled"));
+      const res = await agendaFetch<{ state?: string }>(`/api/agenda/assinaturas/assinantes/${id}/cancelar`, { method: "POST", body: JSON.stringify({ reason: reason.trim() }) });
+      // "pending": Asaas has not confirmed yet; the sweep keeps trying and the list shows it as requested.
+      if (res.state === "pending") toast.info(t("Cancellation requested. Confirming with Asaas."));
+      else toast.success(t("Subscription cancelled"));
       onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : t("Could not save."));

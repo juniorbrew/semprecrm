@@ -99,7 +99,8 @@ describe('subscriptionState: what the person sees', () => {
     expect(subscriptionState({ status: 'active', current_period_end: past }, now)).toBe('late')
   })
   it('a cancelled contract still shows the paid month until it ends', () => {
-    expect(subscriptionState({ status: 'cancel_pending', current_period_end: future }, now)).toBe('ending')
+    expect(subscriptionState({ status: 'cancel_pending', current_period_end: future }, now)).toBe('cancelling')
+    expect(subscriptionState({ status: 'cancel_pending', current_period_end: past }, now)).toBe('cancelling')
     expect(subscriptionState({ status: 'cancelled', current_period_end: future }, now)).toBe('ending')
     expect(subscriptionState({ status: 'cancelled', current_period_end: past }, now)).toBe('cancelled')
     expect(subscriptionState({ status: 'cancelled', current_period_end: null }, now)).toBe('cancelled')

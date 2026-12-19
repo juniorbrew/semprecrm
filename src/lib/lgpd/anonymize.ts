@@ -699,12 +699,27 @@ export interface AnonymizeResult {
 }
 
 export class AnonymizeError extends Error {
-  readonly code: 'not_found' | 'already_anonymized' | 'in_progress' | 'db_error'
+  readonly code: 'not_found' | 'already_anonymized' | 'in_progress' | 'live_subscription' | 'db_error'
   constructor(code: AnonymizeError['code'], message: string) {
     super(message)
     this.name = 'AnonymizeError'
     this.code = code
   }
+}
+
+export const LIVE_SUBSCRIPTION_MESSAGE = 'Cancele a assinatura deste cliente antes de apagar ou anonimizar.'
+
+/** A pending or active monthly subscription keeps charging in the company's Asaas: the client must be cancelled first. */
+async function hasLiveSubscription(admin: SupabaseClient, accountId: string, contactId: string): Promise<boolean> {
+  const { data, error } = await admin
+    .from('booking_subscriptions')
+    .select('id')
+    .eq('account_id', accountId)
+    .eq('contact_id', contactId)
+    .in('status', ['pending', 'active'])
+    .limit(1)
+  if (error) throw new Error(error.message)
+  return (data ?? []).length > 0
 }
 
 export interface AnonymizeOptions {
@@ -744,6 +759,9 @@ export async function anonymizeContact(
   }
   if (row.anonymization_completed_at) {
     throw new AnonymizeError('already_anonymized', 'Contact is already anonymized')
+  }
+  if (await hasLiveSubscription(admin, accountId, contactId).catch((e: Error) => { throw new AnonymizeError('db_error', e.message) })) {
+    throw new AnonymizeError('live_subscription', LIVE_SUBSCRIPTION_MESSAGE)
   }
 
   const resumed = !!row.anonymized_at
@@ -888,7 +906,7 @@ export async function remainingPersonalData(
 }
 
 export class DeleteContactError extends Error {
-  readonly code: 'not_found' | 'scrub_incomplete' | 'db_error'
+  readonly code: 'not_found' | 'scrub_incomplete' | 'live_subscription' | 'db_error'
   readonly warnings: string[]
   constructor(code: DeleteContactError['code'], message: string, warnings: string[] = []) {
     super(message)
@@ -923,6 +941,9 @@ export async function deleteContact(
     .maybeSingle()
   if (error) throw new DeleteContactError('db_error', error.message)
   if (!contact) throw new DeleteContactError('not_found', 'Contact not found')
+  if (await hasLiveSubscription(admin, accountId, contactId).catch((e: Error) => { throw new DeleteContactError('db_error', e.message) })) {
+    throw new DeleteContactError('live_subscription', LIVE_SUBSCRIPTION_MESSAGE)
+  }
 
   const report = await scrubContactData(admin, accountId, contactId, { mode: 'delete' })
   if (report.warnings.length > 0) {

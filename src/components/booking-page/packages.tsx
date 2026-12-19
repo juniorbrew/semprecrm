@@ -286,10 +286,10 @@ export function MyPackages({ page, signedIn }: { page: { slug: string; timezone:
   const cancel = async (id: string) => {
     if (busy) return
     setBusy(true)
-    const r = await api<{ ok: boolean }>(page.slug, `/assinaturas/${id}/cancelar`, { method: 'POST', body: '{}' })
+    const r = await api<{ ok: boolean; state?: string }>(page.slug, `/assinaturas/${id}/cancelar`, { method: 'POST', body: '{}' })
     setBusy(false)
     setConfirmCancel(null)
-    setNotice(r.ok ? 'Assinatura cancelada. O mês já pago continua valendo até o fim.' : (r.data.error ?? 'Não foi possível cancelar. Tente novamente.'))
+    setNotice(r.ok ? (r.data.state === 'pending' ? 'Cancelamento pedido — confirmando com o Asaas. O mês já pago continua valendo até o fim.' : 'Assinatura cancelada. O mês já pago continua valendo até o fim.') : (r.data.error ?? 'Não foi possível cancelar. Tente novamente.'))
     load()
   }
 
@@ -341,13 +341,15 @@ export function MyPackages({ page, signedIn }: { page: { slug: string; timezone:
             <>
               {s.items.length > 0 ? <Sessions items={s.items} /> : <p className="text-muted-foreground mt-1 text-sm">Sem sessões neste mês até a mensalidade ser paga.</p>}
               <p className="text-muted-foreground text-xs">
-                {s.state === 'ending'
+                {s.state === 'cancelling'
+                  ? 'Cancelamento pedido — confirmando com o Asaas. O mês já pago continua valendo até o fim.'
+                  : s.state === 'ending'
                   ? `Cancelada. O mês pago vale até ${s.current_period_end ? fmtDate(s.current_period_end, page.timezone) : 'o fim'}.`
                   : s.state === 'late'
                     ? `Mensalidade em atraso desde ${s.current_period_end ? fmtDate(s.current_period_end, page.timezone) : 'o vencimento'}. Pague o Pix que o Asaas enviou para voltar a ter sessões.`
                     : `Próximo vencimento: ${s.current_period_end ? fmtDate(s.current_period_end, page.timezone) : '—'}`}
               </p>
-              {s.state !== 'ending' &&
+              {s.state !== 'ending' && s.state !== 'cancelling' &&
                 (confirmCancel === s.id ? (
                   <div role="group" aria-label="Cancelar assinatura" className="bg-muted mt-2 flex flex-col gap-2 rounded-lg p-3">
                     <p className="text-xs">Cancelar a assinatura? Você não será mais cobrado. O mês já pago continua valendo até o fim.</p>

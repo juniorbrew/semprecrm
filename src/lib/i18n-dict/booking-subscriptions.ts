@@ -16,6 +16,8 @@ export const DICT_BOOKING_SUBSCRIPTIONS: Record<string, string> = {
   'Waiting for the first payment': 'Aguardando o primeiro pagamento',
   Late: 'Em atraso',
   'Cancelled, paid month still valid': 'Cancelada, mês pago ainda vale',
+  'Cancellation requested, confirming with Asaas': 'Cancelamento pedido, confirmando com o Asaas',
+  'Cancellation requested. Confirming with Asaas.': 'Cancelamento pedido. Confirmando com o Asaas.',
   'Next due date': 'Próximo vencimento',
   'Cancel subscription': 'Cancelar assinatura',
   'Keep subscription': 'Manter assinatura',
