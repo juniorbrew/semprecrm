@@ -14,6 +14,7 @@ export interface FakePayment {
   status: string
   deleted?: boolean
   externalReference?: string
+  subscription?: string
 }
 
 export const ACC = '00000000-0000-4000-8000-00000000000a'
@@ -45,6 +46,20 @@ export function makeFakeAsaas() {
     refundStaysPending: false,
     customerArgs: [] as unknown[],
     dueDates: [] as string[],
+    subscriptions: 0,
+    failSubscription: null as TenantAsaasError | null,
+    failDeleteSubscription: null as TenantAsaasError | null,
+    subscriptionArgs: [] as unknown[],
+  }
+  /** Asaas subscriptions (migration 121); `deleted` ones refuse nothing, like the real thing. */
+  const subscriptions = new Map<string, { id: string; customer: string; value: number; externalReference: string; deleted: boolean }>()
+  /** The monthly charge Asaas makes after the first one: a new PENDING charge of the subscription. */
+  const chargeNext = (subId: string): string => {
+    const sub = subscriptions.get(subId)
+    if (!sub) throw new Error(`no subscription ${subId}`)
+    const id = `pay_${++state.payments}`
+    payments.set(id, { id, customer: sub.customer, value: sub.value, status: 'PENDING', externalReference: sub.externalReference, subscription: subId })
+    return id
   }
   const api: TenantAsaas = {
     async checkKey() {
@@ -86,6 +101,28 @@ export function makeFakeAsaas() {
       // Real Asaas: the charge is flagged deleted and may still say PENDING.
       p.deleted = true
     },
+    async createSubscription(input) {
+      calls.push('createSubscription')
+      state.subscriptionArgs.push(input)
+      if (state.failSubscription) throw state.failSubscription
+      const id = `sub_${++state.subscriptions}`
+      subscriptions.set(id, { id, customer: input.customer, value: input.value, externalReference: input.externalReference, deleted: false })
+      chargeNext(id)
+      return { id }
+    },
+    async listSubscriptionPayments(id) {
+      calls.push(`listSubscriptionPayments:${id}`)
+      return [...payments.values()].filter((p) => p.subscription === id).map((p) => ({ id: p.id }))
+    },
+    async deleteSubscription(id) {
+      calls.push(`deleteSubscription:${id}`)
+      if (state.failDeleteSubscription) throw state.failDeleteSubscription
+      const sub = subscriptions.get(id)
+      if (!sub) return
+      sub.deleted = true
+      // Asaas drops the charges not paid yet along with the subscription.
+      for (const p of payments.values()) if (p.subscription === id && p.status === 'PENDING') p.deleted = true
+    },
     async refundPayment(id) {
       calls.push(`refundPayment:${id}`)
       if (state.failRefund) throw state.failRefund
@@ -101,7 +138,7 @@ export function makeFakeAsaas() {
       calls.push('deleteWebhook')
     },
   }
-  return { api, payments, calls, state }
+  return { api, payments, calls, state, subscriptions, chargeNext }
 }
 
 export function makeWorld(over: { settings?: Partial<PaymentSettings>; eventStatus?: string; holdMinutes?: number } = {}) {
