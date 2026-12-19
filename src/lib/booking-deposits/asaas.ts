@@ -61,6 +61,12 @@ export interface TenantAsaas {
   getPayment(paymentId: string): Promise<AsaasPaymentView | null>
   /** Deleting twice also answers 200; a 404 is treated the same way. */
   deletePayment(paymentId: string): Promise<void>
+  /** A monthly Pix subscription (migration 121): Asaas makes a charge every month from `nextDueDate` on. */
+  createSubscription(input: { customer: string; value: number; nextDueDate: string; description: string; externalReference: string }): Promise<{ id: string }>
+  /** The charges Asaas made for a subscription (the first one is the one the customer pays to start). */
+  listSubscriptionPayments(subscriptionId: string): Promise<{ id: string }[]>
+  /** Cancels the subscription and its charges not paid yet; a 404 (already gone) counts as done. */
+  deleteSubscription(subscriptionId: string): Promise<void>
   refundPayment(paymentId: string, description: string): Promise<void>
   createWebhook(input: { name: string; url: string; email: string; authToken: string }): Promise<{ id: string }>
   deleteWebhook(webhookId: string): Promise<void>
@@ -170,7 +176,7 @@ export function createTenantAsaas(opts: TenantAsaasOptions): TenantAsaas {
       return { encodedImage: qr.encodedImage, payload: qr.payload, expirationDate: qr.expirationDate }
     },
     async getPayment(paymentId) {
-      const p = await request<{ id?: unknown; customer?: unknown; value?: unknown; status?: unknown; deleted?: unknown; refunds?: unknown; externalReference?: unknown }>(`/payments/${safeId(paymentId)}`, {}, true)
+      const p = await request<{ id?: unknown; customer?: unknown; value?: unknown; status?: unknown; deleted?: unknown; refunds?: unknown; externalReference?: unknown; subscription?: unknown; dueDate?: unknown }>(`/payments/${safeId(paymentId)}`, {}, true)
       if (!p) return null
       return {
         id: typeof p.id === 'string' ? p.id : '',
@@ -179,6 +185,8 @@ export function createTenantAsaas(opts: TenantAsaasOptions): TenantAsaas {
         status: typeof p.status === 'string' ? p.status : '',
         deleted: p.deleted === true,
         ...(typeof p.externalReference === 'string' ? { externalReference: p.externalReference } : {}),
+        ...(typeof p.subscription === 'string' ? { subscription: p.subscription } : {}),
+        ...(typeof p.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.dueDate) ? { dueDate: p.dueDate } : {}),
         refundInProgress:
           Array.isArray(p.refunds) &&
           p.refunds.some((r: { status?: unknown } | null) => !!r && r.status !== 'DONE' && r.status !== 'CANCELLED'),
@@ -186,6 +194,34 @@ export function createTenantAsaas(opts: TenantAsaasOptions): TenantAsaas {
     },
     async deletePayment(paymentId) {
       await request(`/payments/${safeId(paymentId)}`, { method: 'DELETE' }, true)
+    },
+    async createSubscription(input) {
+      return idOf(
+        await request<{ id?: unknown }>('/subscriptions', {
+          method: 'POST',
+          body: {
+            customer: input.customer,
+            billingType: 'PIX',
+            cycle: 'MONTHLY',
+            value: input.value,
+            nextDueDate: input.nextDueDate,
+            description: input.description,
+            externalReference: input.externalReference,
+          },
+        }),
+        'subscription',
+      )
+    },
+    async listSubscriptionPayments(subscriptionId) {
+      const list = await request<{ data?: { id?: unknown; dueDate?: unknown }[] }>(`/subscriptions/${safeId(subscriptionId)}/payments?limit=100`)
+      // Newest first whatever order Asaas lists them in: the sweep only looks at the first few.
+      return (list?.data ?? [])
+        .flatMap((p) => (typeof p?.id === 'string' && ID_RE.test(p.id) ? [{ id: p.id, due: typeof p.dueDate === 'string' ? p.dueDate : '' }] : []))
+        .sort((a, b) => b.due.localeCompare(a.due))
+        .map((p) => ({ id: p.id }))
+    },
+    async deleteSubscription(subscriptionId) {
+      await request(`/subscriptions/${safeId(subscriptionId)}`, { method: 'DELETE' }, true)
     },
     async refundPayment(paymentId, description) {
       await request(`/payments/${safeId(paymentId)}/refund`, { method: 'POST', body: { description: description.slice(0, 200) } })

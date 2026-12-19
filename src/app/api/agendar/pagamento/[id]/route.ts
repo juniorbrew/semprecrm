@@ -16,6 +16,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 
 import { defaultDeps, handlePaymentWebhook } from '@/lib/booking-deposits/service'
 import { packageWebhookHandler } from '@/lib/booking-packages/payments'
+import { subscriptionWebhookHandler } from '@/lib/booking-subscriptions/payments'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { getClientIp, rateLimitIpKey } from '@/lib/request-ip'
@@ -45,8 +46,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     pathId: id,
     headerToken: request.headers.get('asaas-access-token'),
     body,
-    // A charge that is not a deposit may be a session package (migration 120): same rules, its own table.
-    otherPayments: packageWebhookHandler(db, deps),
+    // A charge that is not a deposit may be a session package (migration 120) or one month of a subscription (migration 121):
+    // same rules, their own tables. The package lookup is by charge id; a subscription charge is new every month, so it is read
+    // from the company's Asaas and found by the subscription id Asaas reports.
+    otherPayments: async (accountId, paymentId) => {
+      const pkg = await packageWebhookHandler(db, deps)(accountId, paymentId)
+      return pkg === 'unknown' ? subscriptionWebhookHandler(db, deps)(accountId, paymentId) : pkg
+    },
   })
   return NextResponse.json(out.body, { status: out.status, headers: NO_STORE })
 }

@@ -83,7 +83,7 @@ export interface CashSummary {
   timezone: string
   closings: number
   discount_cents: number
-  /** The bills closed that day only: the methods below add up to total_cents + packages_counter_cents. */
+  /** The bills closed that day only: the methods below add up to total_cents + packages_counter_cents + subscriptions_counter_cents. */
   total_cents: number
   cash_cents: number
   card_cents: number
@@ -95,6 +95,12 @@ export interface CashSummary {
   /** Packages paid by Pix online that day: next to the deposits, not part of the counter. */
   packages_pix_count: number
   packages_pix_cents: number
+  /** The first mensalidade of the subscriptions sold at the counter that day (migration 121): inside the methods above. */
+  subscriptions_counter_count: number
+  subscriptions_counter_cents: number
+  /** Mensalidades received through the company's Asaas that day: next to the deposits, not part of the counter. */
+  subscriptions_pix_count: number
+  subscriptions_pix_cents: number
   deposits_paid_count: number
   deposits_paid_cents: number
   deposits_refunded_count: number

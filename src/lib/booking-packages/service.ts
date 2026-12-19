@@ -133,6 +133,8 @@ export async function listSold(db: Db, accountId: string, opts: { q?: string; no
     .from('booking_client_packages')
     .select('id, contact_id, name, price_cents, status, source, sold_at, expires_at, cancel_reason')
     .eq('account_id', accountId)
+    // The monthly packages of a subscription are shown with the subscription, not as sales.
+    .neq('source', 'subscription')
     .order('sold_at', { ascending: false })
     .limit(opts.limit ?? 100)
   if (contactIds) query = query.in('contact_id', contactIds)
@@ -285,6 +287,7 @@ export async function listMyPackages(db: Db, accountId: string, contactId: strin
     .select('id, name, status, expires_at, pay_expires_at')
     .eq('account_id', accountId)
     .eq('contact_id', contactId)
+    .neq('source', 'subscription')
     .in('status', ['pending', 'active'])
     .order('sold_at', { ascending: false })
     .limit(30)

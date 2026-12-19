@@ -15,6 +15,7 @@ import { DICT_BILLING } from './billing';
 import { DICT_BOOKING_COMMISSION } from './booking-commission';
 import { DICT_BOOKING_DEPOSITS } from './booking-deposits';
 import { DICT_BOOKING_PACKAGES } from './booking-packages';
+import { DICT_BOOKING_SUBSCRIPTIONS } from './booking-subscriptions';
 import { DICT_BOOKING_PAGE } from './booking-page';
 import { DICT_COMPANIES } from './companies';
 import { DICT_CONTACTS } from './contacts';
@@ -42,6 +43,7 @@ export const EN_TO_PT_AREAS: Record<string, string> = {
   ...DICT_BOOKING_DEPOSITS,
   ...DICT_BOOKING_COMMISSION,
   ...DICT_BOOKING_PACKAGES,
+  ...DICT_BOOKING_SUBSCRIPTIONS,
   ...DICT_COMPANIES,
   ...DICT_CONTACTS,
   ...DICT_DASHBOARD,

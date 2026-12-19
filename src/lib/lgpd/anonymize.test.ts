@@ -136,6 +136,16 @@ describe('anonymizeContact', () => {
     await expect(anonymizeContact(db, ACC, C1, { now })).rejects.toMatchObject({ code: 'not_found' })
   })
 
+  it('refuses a contact with a pending or active subscription (live_subscription) and anonymises once it is cancelled', async () => {
+    const tables = seed()
+    Object.assign(tables, { booking_subscriptions: [{ id: 's1', account_id: ACC, contact_id: C1, status: 'active' }] })
+    const { db } = makeFakeDb(tables)
+    await expect(anonymizeContact(db, ACC, C1, { now })).rejects.toMatchObject({ code: 'live_subscription' })
+    expect(tables.contacts[0].anonymized_at ?? null).toBeNull()
+    tables.booking_subscriptions[0].status = 'cancel_pending'
+    await expect(anonymizeContact(db, ACC, C1, { now })).resolves.toMatchObject({ completed: true })
+  })
+
   it('refuses a contact whose anonymisation completed', async () => {
     const tables = seed()
     Object.assign(tables.contacts[0], { anonymized_at: '2026-01-01', anonymization_completed_at: '2026-01-01' })

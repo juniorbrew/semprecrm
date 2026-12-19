@@ -102,6 +102,20 @@ describe('DELETE /api/contacts', () => {
     expect(h.tables.contacts).toHaveLength(2)
   })
 
+  it('refuses (409) a contact with a pending or active subscription, and lets cancel_pending / cancelled go', async () => {
+    h.tables.booking_subscriptions = [{ id: 's1', account_id: 'acc-a', contact_id: C1, status: 'active' }]
+    const res = await del([C1])
+    expect(res.status).toBe(409)
+    expect((await res.json()).failed).toEqual([
+      { id: C1, code: 'live_subscription', error: 'Cancele a assinatura deste cliente antes de apagar ou anonimizar.' },
+    ])
+    expect(h.tables.contacts).toHaveLength(2)
+    h.tables.booking_subscriptions[0].status = 'pending'
+    expect((await del([C1])).status).toBe(409)
+    h.tables.booking_subscriptions[0].status = 'cancel_pending'
+    expect((await del([C1])).status).toBe(200)
+  })
+
   it('validates the id list', async () => {
     expect((await del([])).status).toBe(400)
     expect((await del(['nope'])).status).toBe(400)
