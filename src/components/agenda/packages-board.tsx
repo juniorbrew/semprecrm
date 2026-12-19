@@ -24,6 +24,7 @@ import { brl } from "@/lib/booking-deposits/money";
 import type { CalendarContactRef } from "@/lib/calendar";
 import { cn } from "@/lib/utils";
 
+import { SubscriptionsSection } from "./subscriptions-section";
 import { agendaFetch, useAgendaConfig } from "./use-agenda-config";
 
 const SELECT_CLASS =
@@ -230,6 +231,8 @@ export function PackagesBoard() {
           </ul>
         )}
       </section>
+
+      <SubscriptionsSection services={services} />
 
       <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">

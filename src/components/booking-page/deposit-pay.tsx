@@ -60,7 +60,7 @@ export function CpfStep({
   onSubmit,
   kind = 'deposit',
 }: {
-  kind?: 'deposit' | 'package'
+  kind?: 'deposit' | 'package' | 'subscription'
   summary: string
   cents: number
   holdMinutes: number | null
@@ -82,7 +82,15 @@ export function CpfStep({
     >
       <div className="bg-muted rounded-xl p-3 text-sm">{summary}</div>
       <div className="rounded-xl border p-4">
-        {kind === 'package' ? (
+        {kind === 'subscription' ? (
+          <>
+            <h2 className="text-base font-semibold">Assinatura de {formatPrice(cents, 'pt-BR')} por mês</h2>
+            <p className="text-muted-foreground mt-1 text-sm">
+              Você paga a primeira mensalidade por Pix e as sessões do mês ficam disponíveis assim que o pagamento é confirmado.
+              {holdMinutes ? ` O Pix vale por ${holdMinutes} minutos.` : ''} Nos meses seguintes o Asaas envia o Pix da mensalidade, e você cancela quando quiser em Meus horários.
+            </p>
+          </>
+        ) : kind === 'package' ? (
           <>
             <h2 className="text-base font-semibold">Pacote de {formatPrice(cents, 'pt-BR')} por Pix</h2>
             <p className="text-muted-foreground mt-1 text-sm">
@@ -153,8 +161,8 @@ export function PixPay({
   onBack,
   kind = 'deposit',
 }: {
-  /** 'package': `appointmentId` is the id of the package and the status comes from /pacotes/<id>. */
-  kind?: 'deposit' | 'package'
+  /** 'package' / 'subscription': `appointmentId` is the id of the package / contract and the status comes from /pacotes/<id> or /assinaturas/<id>. */
+  kind?: 'deposit' | 'package' | 'subscription'
   slug: string
   appointmentId: string
   initial: PixDeposit | null
@@ -183,7 +191,7 @@ export function PixPay({
       if (!alive || running) return
       running = true
       clearTimeout(timer)
-      const r = await api<PixDeposit & { appointment?: string }>(slug, kind === 'package' ? `/pacotes/${appointmentId}` : `/sinal/${appointmentId}`)
+      const r = await api<PixDeposit & { appointment?: string }>(slug, kind === 'package' ? `/pacotes/${appointmentId}` : kind === 'subscription' ? `/assinaturas/${appointmentId}` : `/sinal/${appointmentId}`)
       running = false
       if (!alive) return
       if (r.data.signed_out) return callbacks.current.onGone('session')
@@ -256,7 +264,7 @@ export function PixPay({
       )}
       <div>
         <h2 id="pix-title" className="text-base font-semibold">
-          {kind === 'package' ? 'Pague o pacote de' : 'Pague o sinal de'} {formatPrice(dep.cents, 'pt-BR')} por Pix
+          {kind === 'package' ? 'Pague o pacote de' : kind === 'subscription' ? 'Pague a primeira mensalidade de' : 'Pague o sinal de'} {formatPrice(dep.cents, 'pt-BR')} por Pix
         </h2>
         <p className="text-muted-foreground mt-1 text-sm">Abra o app do seu banco, escolha Pix e leia o QR Code ou cole o código.</p>
         {kind === 'deposit' && policySentence(changeLimitHours) && <p className="mt-1 text-sm font-medium">{policySentence(changeLimitHours)}</p>}
