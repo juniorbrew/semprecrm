@@ -197,7 +197,7 @@ async function touch(db: SupabaseClient, id: string): Promise<void> {
   await db.from('booking_deposits').update({ updated_at: new Date().toISOString() }).eq('id', id)
 }
 
-async function settingsFor(db: SupabaseClient, accountId: string): Promise<PaymentSettings> {
+export async function settingsFor(db: SupabaseClient, accountId: string): Promise<PaymentSettings> {
   const s = await loadSettings(db, accountId)
   if (!s?.asaas_key_enc) throw new Error('Asaas is not connected')
   return s
@@ -537,7 +537,7 @@ function mobileFor(phone: string | null): string | null {
 }
 
 /** The customer's id in the COMPANY's Asaas: reused per (account, contact); the CPF is sent, never stored. */
-async function ensureCustomer(
+export async function ensureCustomer(
   db: SupabaseClient,
   api: TenantAsaas,
   accountId: string,
@@ -749,7 +749,16 @@ export type WebhookOutcome = { status: 200; body: { ok: true; action?: Reconcile
 export async function handlePaymentWebhook(
   db: SupabaseClient,
   deps: DepositDeps,
-  input: { pathId: string | null; headerToken: string | null; body: unknown },
+  input: {
+    pathId: string | null
+    headerToken: string | null
+    body: unknown
+    /**
+     * A charge that is not a deposit of ours: the package payments (migration 120) look it up in their own table, with the
+     * account the TOKEN identified (never one from the body). Returns null when it does not know the charge either.
+     */
+    otherPayments?: (accountId: string, paymentId: string) => Promise<Reconciled | 'unknown'>
+  },
 ): Promise<WebhookOutcome> {
   const unauthorized: WebhookOutcome = { status: 401, body: { error: 'unauthorized' } }
   if (!input.pathId || !PATH_ID_RE.test(input.pathId)) return unauthorized
@@ -770,7 +779,10 @@ export async function handlePaymentWebhook(
       .eq('asaas_payment_id', paymentId)
       .maybeSingle()
     if (res.error) return { status: 500, body: { error: 'lookup failed' } }
-    if (!res.data) return { status: 200, body: { ok: true, ignored: true } }
+    if (!res.data) {
+      const other = input.otherPayments ? await input.otherPayments(settings.account_id, paymentId) : 'unknown'
+      return other === 'unknown' ? { status: 200, body: { ok: true, ignored: true } } : { status: 200, body: { ok: true, action: other } }
+    }
     const action = await reconcileDeposit(db, deps, res.data as DepositRow)
     return { status: 200, body: { ok: true, action } }
   } catch (err) {

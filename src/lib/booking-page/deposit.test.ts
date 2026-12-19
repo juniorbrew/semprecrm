@@ -4,7 +4,7 @@ import { PIX_KEY_MESSAGE, TenantAsaasError } from '@/lib/booking-deposits/asaas'
 import { ACC, CONTACT, EVENT, makeWorld } from '@/lib/booking-deposits/fake-world.test-helper'
 
 const h = vi.hoisted(() => ({ book: vi.fn() }))
-vi.mock('./server', () => ({ bookForClient: h.book }))
+vi.mock('./server', () => ({ bookForClient: h.book, sessionContactId: async (_db: unknown, session: { contactId: string | null }) => session.contactId }))
 
 import type { BookingPageRow } from './server'
 import type { BookingSession } from './core'
@@ -52,6 +52,38 @@ describe('bookWithDeposit', () => {
     const w = makeWorld()
     const r = await bookWithDeposit(w.db, page, session, { ...input(), cents: 1, deposit: 1 } as never, w.deps)
     expect(r).toMatchObject({ ok: true, deposit: { cents: 2400 } })
+  })
+
+  const withPackage = (w: ReturnType<typeof makeWorld>, remaining: number, openBookings = 0) => {
+    w.tables.booking_client_packages = [{ id: 'cp1', account_id: ACC, contact_id: CONTACT, status: 'active', expires_at: null }]
+    w.tables.booking_client_package_items = [{ client_package_id: 'cp1', account_id: ACC, service_id: 'svc1', qty: remaining, used: 0 }]
+    w.tables.calendar_events.push(
+      ...Array.from({ length: openBookings }, (_, i) => ({ id: `other${i}`, account_id: ACC, contact_id: CONTACT, service_id: 'svc1', status: 'scheduled', starts_at: '2099-01-01T10:00:00Z' })),
+    )
+  }
+
+  it('a client whose valid package covers the service pays no deposit (migration 120): books and asks for no CPF', async () => {
+    const w = makeWorld()
+    withPackage(w, 8)
+    const r = await bookWithDeposit(w.db, page, session, input(undefined), w.deps)
+    expect(r).toMatchObject({ ok: true, deposit: null })
+    expect(w.asaas.calls).toEqual([])
+    expect(h.book).toHaveBeenCalledTimes(1)
+  })
+
+  it('1 session and 2 bookings: the second one is not covered and asks for the deposit (the first holds the session)', async () => {
+    const w = makeWorld()
+    withPackage(w, 1, 1)
+    const r = await bookWithDeposit(w.db, page, session, input(undefined), w.deps)
+    expect(r).toMatchObject({ ok: false, kind: 'cpf' })
+    expect(h.book).not.toHaveBeenCalled()
+  })
+
+  it('a package with no session left (or none) leaves the deposit as it was', async () => {
+    const w = makeWorld()
+    const r = await bookWithDeposit(w.db, page, session, input(undefined), w.deps)
+    expect(r).toMatchObject({ ok: false, kind: 'cpf' })
+    expect(h.book).not.toHaveBeenCalled()
   })
 
   it('a booking the agenda refuses (slot taken) charges nothing', async () => {

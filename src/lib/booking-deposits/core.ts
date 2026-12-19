@@ -82,6 +82,8 @@ export interface AsaasPaymentView {
   value: number
   status: string
   deleted?: boolean
+  /** What we put in the charge when we made it (package charges say `pkg:<id>`); absent when Asaas does not echo it. */
+  externalReference?: string
   /** A refund in the charge's refunds list not finished or cancelled yet (e.g. waiting for the company to authorize it). */
   refundInProgress?: boolean
 }

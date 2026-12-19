@@ -13,6 +13,7 @@ export interface FakePayment {
   value: number
   status: string
   deleted?: boolean
+  externalReference?: string
 }
 
 export const ACC = '00000000-0000-4000-8000-00000000000a'
@@ -60,7 +61,7 @@ export function makeFakeAsaas() {
       state.dueDates.push(input.dueDate)
       if (state.failPayment) throw state.failPayment
       const id = `pay_${++state.payments}`
-      payments.set(id, { id, customer: input.customer, value: input.value, status: 'PENDING' })
+      payments.set(id, { id, customer: input.customer, value: input.value, status: 'PENDING', externalReference: input.externalReference })
       return { id }
     },
     async getPixQrCode(id) {

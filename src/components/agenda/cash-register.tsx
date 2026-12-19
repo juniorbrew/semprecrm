@@ -169,13 +169,15 @@ export function CashRegister() {
           </section>
 
           <dl className="grid gap-x-6 gap-y-2 rounded-lg bg-muted/50 p-4 text-sm sm:grid-cols-2">
-            <Row label={t("Received at the counter")} value={brl(s.total_cents)} strong />
+            <Row label={t("Received at the counter")} value={brl(s.total_cents + (s.packages_counter_cents ?? 0))} strong />
             <Row label={t("Appointments closed")} value={String(s.closings)} />
+            <Row label={t("Packages sold")} value={`${brl(s.packages_counter_cents ?? 0)} (${s.packages_counter_count ?? 0})`} />
             <Row label={t("Discounts given")} value={brl(s.discount_cents)} />
             <Row label={t("Deposits paid by Pix (Asaas)")} value={`${brl(s.deposits_paid_cents)} (${s.deposits_paid_count})`} />
             <Row label={t("Deposits refunded")} value={`${brl(s.deposits_refunded_cents)} (${s.deposits_refunded_count})`} />
+            <Row label={t("Packages paid by Pix (Asaas)")} value={`${brl(s.packages_pix_cents ?? 0)} (${s.packages_pix_count ?? 0})`} />
           </dl>
-          <p className="-mt-3 text-xs text-muted-foreground">{t("Deposits go straight to the company's Asaas account and are not part of the counter total.")}</p>
+          <p className="-mt-3 text-xs text-muted-foreground">{t("Deposits and Pix packages go straight to the company's Asaas account and are not part of the counter total.")}</p>
 
           <section aria-labelledby="cash-check" className="space-y-3 rounded-lg border border-border p-4">
             <h2 id="cash-check" className="text-sm font-semibold text-foreground">{t("Check the register")}</h2>

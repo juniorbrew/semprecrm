@@ -71,6 +71,8 @@ export const AUDIT_ACTIONS = {
   BOOKING_DEPOSIT_REFUNDED: 'booking.deposit_refunded',
   BOOKING_DEPOSIT_KEPT: 'booking.deposit_kept',
   BOOKING_DEPOSIT_REFUND_FAILED: 'booking.deposit_refund_failed',
+  BOOKING_PACKAGE_SOLD: 'booking.package_sold',
+  BOOKING_PACKAGE_CANCELLED: 'booking.package_cancelled',
 } as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[keyof typeof AUDIT_ACTIONS]
@@ -138,6 +140,8 @@ export const AUDIT_ACTION_LABELS: Record<Language, Record<AuditAction, string>> 
     'booking.deposit_refunded': 'Sinal do agendamento devolvido',
     'booking.deposit_kept': 'Sinal do agendamento retido pela empresa',
     'booking.deposit_refund_failed': 'Estorno do sinal não concluído: devolver manualmente',
+    'booking.package_sold': 'Pacote de sessões vendido no balcão',
+    'booking.package_cancelled': 'Pacote de sessões cancelado',
   },
   'en-US': {
     'member.invited': 'Member invited',
@@ -190,6 +194,8 @@ export const AUDIT_ACTION_LABELS: Record<Language, Record<AuditAction, string>> 
     'booking.deposit_refunded': 'Booking deposit refunded',
     'booking.deposit_kept': 'Booking deposit kept by the company',
     'booking.deposit_refund_failed': 'Deposit refund not completed: refund it manually',
+    'booking.package_sold': 'Session package sold at the counter',
+    'booking.package_cancelled': 'Session package cancelled',
   },
 }
 

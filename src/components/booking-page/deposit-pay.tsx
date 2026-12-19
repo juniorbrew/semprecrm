@@ -1,6 +1,7 @@
 'use client'
 
-// The deposit (sinal) screens of the booking page (migration 117): the CPF step and the Pix screen.
+// The deposit (sinal) screens of the booking page (migration 117): the CPF step and the Pix screen. The same two screens
+// serve the purchase of a session package (migration 120, `kind="package"`): other words, no cancel policy, other status route.
 // The CPF goes to the server only to be sent to the COMPANY's own Asaas; this page never stores it.
 // The Pix screen asks the server every few seconds whether the payment came in (the server reads the charge
 // from the company's Asaas), so it flips to "Confirmado" by itself.
@@ -57,7 +58,9 @@ export function CpfStep({
   busy,
   error,
   onSubmit,
+  kind = 'deposit',
 }: {
+  kind?: 'deposit' | 'package'
   summary: string
   cents: number
   holdMinutes: number | null
@@ -79,12 +82,24 @@ export function CpfStep({
     >
       <div className="bg-muted rounded-xl p-3 text-sm">{summary}</div>
       <div className="rounded-xl border p-4">
-        <h2 className="text-base font-semibold">Sinal de {formatPrice(cents, 'pt-BR')} para confirmar</h2>
-        <p className="text-muted-foreground mt-1 text-sm">
-          Você paga o sinal por Pix e o horário fica garantido.
-          {holdMinutes ? ` O horário fica reservado por ${holdMinutes} minutos enquanto você paga.` : ''}
-        </p>
-        {policySentence(changeLimitHours) && <p className="mt-1 text-sm font-medium">{policySentence(changeLimitHours)}</p>}
+        {kind === 'package' ? (
+          <>
+            <h2 className="text-base font-semibold">Pacote de {formatPrice(cents, 'pt-BR')} por Pix</h2>
+            <p className="text-muted-foreground mt-1 text-sm">
+              Você paga por Pix e as sessões ficam disponíveis assim que o pagamento é confirmado.
+              {holdMinutes ? ` O Pix vale por ${holdMinutes} minutos.` : ''}
+            </p>
+          </>
+        ) : (
+          <>
+            <h2 className="text-base font-semibold">Sinal de {formatPrice(cents, 'pt-BR')} para confirmar</h2>
+            <p className="text-muted-foreground mt-1 text-sm">
+              Você paga o sinal por Pix e o horário fica garantido.
+              {holdMinutes ? ` O horário fica reservado por ${holdMinutes} minutos enquanto você paga.` : ''}
+            </p>
+            {policySentence(changeLimitHours) && <p className="mt-1 text-sm font-medium">{policySentence(changeLimitHours)}</p>}
+          </>
+        )}
       </div>
       <div className="flex flex-col gap-1.5 text-sm">
         <label htmlFor="deposit-cpf">Seu CPF</label>
@@ -136,7 +151,10 @@ export function PixPay({
   onPaid,
   onGone,
   onBack,
+  kind = 'deposit',
 }: {
+  /** 'package': `appointmentId` is the id of the package and the status comes from /pacotes/<id>. */
+  kind?: 'deposit' | 'package'
   slug: string
   appointmentId: string
   initial: PixDeposit | null
@@ -165,7 +183,7 @@ export function PixPay({
       if (!alive || running) return
       running = true
       clearTimeout(timer)
-      const r = await api<PixDeposit & { appointment?: string }>(slug, `/sinal/${appointmentId}`)
+      const r = await api<PixDeposit & { appointment?: string }>(slug, kind === 'package' ? `/pacotes/${appointmentId}` : `/sinal/${appointmentId}`)
       running = false
       if (!alive) return
       if (r.data.signed_out) return callbacks.current.onGone('session')
@@ -200,7 +218,7 @@ export function PixPay({
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [appointmentId, initial, slug])
+  }, [appointmentId, initial, kind, slug])
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000)
@@ -238,10 +256,10 @@ export function PixPay({
       )}
       <div>
         <h2 id="pix-title" className="text-base font-semibold">
-          Pague o sinal de {formatPrice(dep.cents, 'pt-BR')} por Pix
+          {kind === 'package' ? 'Pague o pacote de' : 'Pague o sinal de'} {formatPrice(dep.cents, 'pt-BR')} por Pix
         </h2>
         <p className="text-muted-foreground mt-1 text-sm">Abra o app do seu banco, escolha Pix e leia o QR Code ou cole o código.</p>
-        {policySentence(changeLimitHours) && <p className="mt-1 text-sm font-medium">{policySentence(changeLimitHours)}</p>}
+        {kind === 'deposit' && policySentence(changeLimitHours) && <p className="mt-1 text-sm font-medium">{policySentence(changeLimitHours)}</p>}
       </div>
       {qr && (
         // eslint-disable-next-line @next/next/no-img-element -- a data: image from the company's Asaas; next/image cannot optimise it

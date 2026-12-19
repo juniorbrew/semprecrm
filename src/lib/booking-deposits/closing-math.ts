@@ -19,13 +19,15 @@ const cents = z.number().int().min(0).max(MAX_LINE_CENTS)
 
 export const closingSchema = z.object({
   items: z
-    .array(z.object({ label: z.string().trim().min(1).max(80), cents }))
+    .array(z.object({ label: z.string().trim().min(1).max(80), cents, /** The line the package session pays (R$ 0); the database requires it when a session is used. */ package: z.boolean().optional() }))
     .min(1)
     .max(MAX_ITEMS),
   discount_cents: z.number().int().min(0).max(MAX_LINE_CENTS * MAX_ITEMS),
   payments: z
     .array(z.object({ method: z.enum(PAYMENT_METHODS), cents: z.number().int().min(1).max(MAX_LINE_CENTS) }))
     .max(MAX_PAYMENTS),
+  /** Package sessions used in this bill (migration 120): at most one, the appointment has one service. */
+  package_item_ids: z.array(z.string().uuid()).max(1).optional(),
 })
 export type ClosingInput = z.infer<typeof closingSchema>
 

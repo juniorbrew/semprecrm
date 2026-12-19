@@ -42,8 +42,8 @@ export const DICT_BOOKING_COMMISSION: Record<string, string> = {
   'Appointments closed': 'Atendimentos fechados',
   'Deposits paid by Pix (Asaas)': 'Sinais pagos por Pix (Asaas)',
   'Deposits refunded': 'Sinais devolvidos',
-  "Deposits go straight to the company's Asaas account and are not part of the counter total.":
-    'Os sinais vão direto para a conta do Asaas da empresa e não entram no total do balcão.',
+  "Deposits and Pix packages go straight to the company's Asaas account and are not part of the counter total.":
+    'Os sinais e os pacotes pagos por Pix vão direto para a conta do Asaas da empresa e não entram no total do balcão.',
   'Closed appointments of the day': 'Atendimentos fechados do dia',
   'No closed appointments on this day.': 'Nenhum atendimento fechado neste dia.',
   'Check the register': 'Conferir caixa',

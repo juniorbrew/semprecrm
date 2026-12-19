@@ -155,6 +155,8 @@ export interface PublicPage {
   login: { email: boolean; google: boolean }
   /** Minutes the slot is held while the deposit is unpaid (only when some service asks for a deposit). */
   deposit_hold_minutes: number | null
+  /** Session packages on sale (migration 120): the "Pacotes" tab shows only when there is one and the company's Asaas is connected. */
+  has_packages: boolean
   /** max_days_ahead: the stricter of the page and the agenda (the week arrows stop there). */
   rules: { allow_cancel: boolean; allow_reschedule: boolean; change_limit_hours: number; max_days_ahead: number }
 }
@@ -165,6 +167,10 @@ export async function loadPublicPage(db: SupabaseClient, page: BookingPageRow, s
     loadConfig(db, page.account_id),
     state === 'ok' ? loadPaymentSettings(db, page.account_id) : Promise.resolve(null),
   ])
+  const onSale =
+    state === 'ok' && !!payments?.asaas_key_enc
+      ? await db.from('booking_packages').select('id').eq('account_id', page.account_id).eq('active', true).eq('on_page', true).limit(1)
+      : null
   const depositOn = !!payments?.asaas_key_enc && payments.deposit_mode !== 'none'
   let anyDeposit = false
   const branding = parseBranding((account.data as { branding?: unknown } | null)?.branding)
@@ -202,6 +208,7 @@ export async function loadPublicPage(db: SupabaseClient, page: BookingPageRow, s
       .map((r) => ({ id: r.id, name: r.name, color: r.color })),
     login: { email: isMailConfigured(), google: googleConfigured() },
     deposit_hold_minutes: anyDeposit && payments ? payments.hold_minutes : null,
+    has_packages: !!onSale && !onSale.error && (onSale.data ?? []).length > 0,
     rules: {
       allow_cancel: page.allow_cancel,
       allow_reschedule: page.allow_reschedule,
@@ -374,6 +381,18 @@ export async function usableSession(db: SupabaseClient, session: BookingSession)
   if (revoked.error) throw new Error(`revocation read failed: ${revoked.error.code ?? 'unknown'}`)
   const before = (revoked.data as { revoked_before?: string } | null)?.revoked_before
   return ok && (!before || session.issuedAt > Date.parse(before))
+}
+
+/**
+ * The contact behind a usable session: the confirmed WhatsApp contact, or the contact an e-mail / Google identity already
+ * has. Null when the session is not usable or has no contact yet (nothing to attach a package to).
+ */
+export async function sessionContactId(db: SupabaseClient, session: BookingSession): Promise<string | null> {
+  if (session.identityId) {
+    const identity = await loadIdentity(db, session)
+    return identity?.contact_id && (await contactUsable(db, session.accountId, identity.contact_id)) ? identity.contact_id : null
+  }
+  return (await usableSession(db, session)) ? session.contactId : null
 }
 
 export interface SessionInfo {

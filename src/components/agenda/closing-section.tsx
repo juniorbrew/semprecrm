@@ -6,6 +6,8 @@
 // how it was paid (one or more methods). A deposit already paid is taken off by itself. The total and the
 // payment lines must add up; the server and the database check it again. Closing marks the appointment
 // completed. A closed bill can be reopened by an admin (audited). This money is received at the counter.
+// Package (migration 120): when the client has a valid package for the service, the line shows it and the form can use one
+// session ("Usar 1 sessão do pacote"): the service line becomes R$ 0 and the session is spent (and returned if the bill is reopened).
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Plus, X } from "lucide-react";
@@ -16,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { useLanguage } from "@/hooks/use-language";
 import { checkClosing, closingTotals, parseMoneyStrict, PAYMENT_METHODS, type PaymentMethod } from "@/lib/booking-deposits/closing-math";
 import { brl } from "@/lib/booking-deposits/money";
+import { packageLine } from "@/lib/booking-packages/ui";
 
 import { agendaFetch } from "./use-agenda-config";
 
@@ -33,6 +36,8 @@ interface Info {
   service: { name: string; price_cents: number | null } | null;
   deposit: { cents: number; status: "pending" | "paid" | "refunded" | "kept" | "expired" | "refund_failed"; expires_at: string } | null;
   closing: ClosingRow | null;
+  /** Sessions of the client's packages that cover this service; the first is the package that expires first. */
+  packages?: { item_id: string; package_name: string; qty: number; used: number; remaining: number; expires_at: string | null }[];
   can_close: boolean;
   can_reopen: boolean;
   /** An attendant (agent) may give at most this % of the items as a discount; null = no cap. */
@@ -42,6 +47,8 @@ interface Info {
 interface ItemDraft {
   label: string;
   price: string;
+  /** The line the package session pays (R$ 0): sent as "package": true, which the database requires with a session. */
+  pkg?: boolean;
 }
 interface PayDraft {
   method: PaymentMethod;
@@ -76,6 +83,9 @@ export function ClosingSection({
   const [items, setItems] = useState<ItemDraft[]>([]);
   const [discount, setDiscount] = useState("");
   const [pays, setPays] = useState<PayDraft[]>([]);
+  const [usePackage, setUsePackage] = useState(false);
+  // The service line as the person had it before the session took it over (restored when the session is turned off).
+  const lineBeforeSession = useRef<ItemDraft | null>(null);
   const touchedPays = useRef(false);
 
   /** True when the screen now shows what the server has. A failed reload keeps what is on screen (never hides it). */
@@ -98,18 +108,20 @@ export function ClosingSection({
   const deposit = info?.deposit?.status === "paid" ? info.deposit.cents : 0;
   // Memoised apart: the "payment follows the total" effect below must not re-run when only the payments change.
   const itemCents = useMemo(() => items.map((i) => fieldCents(i.price, false)), [items]);
-  const itemsBody = useMemo(() => items.map((i, k) => ({ label: i.label.trim(), cents: itemCents[k] ?? 0 })), [items, itemCents]);
+  const itemsBody = useMemo(() => items.map((i, k) => ({ label: i.label.trim(), cents: itemCents[k] ?? 0, ...(i.pkg ? { package: true } : {}) })), [items, itemCents]);
   const discountParsed = fieldCents(discount, true);
   const discountCents = discountParsed ?? 0;
   const payCents = pays.map((p) => fieldCents(p.amount, false));
+  const sessionItemId = usePackage ? (info?.packages?.[0]?.item_id ?? null) : null;
   const body = useMemo(
     () => ({
       items: itemsBody,
       discount_cents: discountCents,
       payments: pays.map((p, k) => ({ method: p.method, cents: payCents[k] ?? 0 })).filter((p) => p.cents > 0),
+      ...(sessionItemId ? { package_item_ids: [sessionItemId] } : {}),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- payCents is derived from pays
-    [itemsBody, discountCents, pays],
+    [itemsBody, discountCents, pays, sessionItemId],
   );
   const hasInvalidMoney = itemCents.some((c) => c == null) || discountParsed == null || payCents.some((c) => c == null || c <= 0);
   const totals = closingTotals(body, deposit);
@@ -140,8 +152,31 @@ export function ClosingSection({
     setItems([{ label: info.service?.name ?? t("Service"), price: info.service?.price_cents != null ? toInput(info.service.price_cents) : "" }]);
     setDiscount("");
     setPays([]);
+    setUsePackage(false);
+    lineBeforeSession.current = null;
     setError(null);
     setOpen(true);
+  };
+
+  /**
+   * Using a session: the service line is paid by the package (R$ 0, marked). What the person typed is kept and comes back when
+   * the session is turned off; a line they edited is never replaced by the catalog price.
+   */
+  const toggleSession = (on: boolean) => {
+    touchedPays.current = false;
+    setUsePackage(on);
+    setItems((list) =>
+      list.map((x, k) => {
+        if (k !== 0) return x;
+        if (on) {
+          lineBeforeSession.current = x;
+          return { label: `${x.label.trim() || info.service?.name || t("Service")} (${t("package")})`, price: "0,00", pkg: true };
+        }
+        const before = lineBeforeSession.current;
+        lineBeforeSession.current = null;
+        return before ?? { label: x.label.replace(` (${t("package")})`, ""), price: x.price };
+      }),
+    );
   };
 
   const problem = hasInvalidMoney
@@ -218,6 +253,12 @@ export function ClosingSection({
         </p>
       )}
 
+      {info.can_close && info.packages?.[0] && !open && (
+        <p className="text-sm" data-testid="package-line">
+          <span data-no-translate>{packageLine(info.packages[0], info.service?.name ?? t("Service"), info.packages[0].expires_at ? new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit" }).format(new Date(info.packages[0].expires_at)) : null, t)}</span>
+        </p>
+      )}
+
       {info.closing && !open && (
         <div className="grid gap-1.5 rounded-lg border border-border p-3 text-sm">
           <p className="font-medium">{t("Bill closed")}</p>
@@ -291,6 +332,19 @@ export function ClosingSection({
             void close();
           }}
         >
+          {info.packages?.[0] && info.deposit?.status === "paid" && (
+            <p className="text-xs text-muted-foreground" data-testid="package-blocked">
+              {t("Deposit already paid on this appointment — the package session cannot be used here")}
+            </p>
+          )}
+          {info.packages?.[0] && info.deposit?.status !== "paid" && (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={usePackage} onChange={(e) => toggleSession(e.target.checked)} className="size-4" data-testid="use-package" />
+              <span>
+                {t("Use 1 session of the package")} (<span data-no-translate>{info.packages[0].package_name}</span>, {t("{n} left").replace("{n}", String(info.packages[0].remaining))})
+              </span>
+            </label>
+          )}
           <fieldset className="grid gap-2">
             <legend className="mb-1 text-xs font-medium text-muted-foreground">{t("Items")}</legend>
             {items.map((it, i) => (

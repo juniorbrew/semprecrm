@@ -68,7 +68,8 @@ export function makeFakeDb(tables: Record<string, Row[]>, opts: FakeDbOptions = 
           } else t(table).push({ ...p })
         }
         writes.push({ table, op, payload, rows: list.length })
-        return { data: null, error: null }
+        // `insert(...).select()` answers with the rows it wrote, like PostgREST.
+        return { data: returning ? list.map((x) => ({ ...x })) : null, error: null }
       }
       if (op === 'update') {
         const rows = match()

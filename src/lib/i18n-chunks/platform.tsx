@@ -391,7 +391,7 @@ registerDict({
   "Username and password asked on the master panel. They are separate from your CRM login.": "Usuário e senha pedidos no painel master. São separados do seu login no CRM.",
   "Username must have 3 to 40 characters (letters, numbers, . _ - @)": "O usuário precisa ter de 3 a 40 caracteres (letras, números, . _ - @)",
   "Users": "Usuários",
-  "Valid until": "Válida até",
+  "Valid until": "Vale até",
   "Value": "Valor",
   "Version": "Versão",
   "Version history": "Histórico de versões",
