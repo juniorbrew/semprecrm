@@ -90,12 +90,13 @@ async function touch(db: Db, id: string): Promise<void> {
 /** What the database did with a charge: the month was granted, or nothing changed (a repeat, or a contract already cancelled). */
 type Outcome = 'activated' | 'renewed' | 'duplicate' | 'ignored'
 
-async function recordPayment(db: Db, row: SubscriptionPayRow, paymentId: string): Promise<Outcome> {
+async function recordPayment(db: Db, row: SubscriptionPayRow, paymentId: string, dueDate?: string): Promise<Outcome> {
   const res = await db.rpc('booking_subscription_record_payment', {
     p_account_id: row.account_id,
     p_subscription_id: row.id,
     p_asaas_payment_id: paymentId,
     p_cents: row.price_cents,
+    p_due_date: dueDate ?? null,
   })
   if (res.error) fail('subscription payment', res.error)
   return (res.data as { outcome: Outcome }).outcome
@@ -118,7 +119,7 @@ export async function reconcileCharge(db: Db, row: SubscriptionPayRow, payment: 
         console.error('[booking-subscriptions] charge is not the first one of the contract:', row.id)
         return 'mismatch'
       }
-      const outcome = await recordPayment(db, row, payment!.id)
+      const outcome = await recordPayment(db, row, payment!.id, payment!.dueDate)
       return outcome === 'activated' || outcome === 'renewed' ? 'paid' : 'none'
     }
     case 'gone':
@@ -542,7 +543,7 @@ export async function sellSubscriptionAtCounter(
     const saved = await db.rpc('booking_subscription_sell_counter', {
       p_account_id: input.accountId,
       p_actor_id: input.actorId,
-      p_row: { id, contact_id: input.contactId, plan_id: plan.id, asaas_subscription_id: created.id, asaas_customer_id: customer },
+      p_row: { id, contact_id: input.contactId, plan_id: plan.id, price_cents: plan.price_cents, asaas_subscription_id: created.id, asaas_customer_id: customer },
       p_payments: input.payments,
       p_expected_version: settings.version,
     })

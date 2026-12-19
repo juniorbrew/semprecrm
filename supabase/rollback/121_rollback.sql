@@ -181,7 +181,7 @@ DROP FUNCTION IF EXISTS public.booking_subscription_cancel_failed(uuid, uuid);
 DROP FUNCTION IF EXISTS public.booking_subscription_mark_cancelled(uuid, uuid);
 DROP FUNCTION IF EXISTS public.booking_subscription_cancel(uuid, uuid, uuid, uuid, text);
 DROP FUNCTION IF EXISTS public.booking_subscription_void_pending(uuid, uuid, uuid, text);
-DROP FUNCTION IF EXISTS public.booking_subscription_record_payment(uuid, uuid, text, integer);
+DROP FUNCTION IF EXISTS public.booking_subscription_record_payment(uuid, uuid, text, integer, date);
 DROP FUNCTION IF EXISTS public.booking_subscription_create_pix(jsonb, integer);
 DROP FUNCTION IF EXISTS public.booking_subscription_sell_counter(uuid, uuid, jsonb, jsonb, integer);
 DROP FUNCTION IF EXISTS public.booking_subscription_add_period(public.booking_subscriptions, timestamptz, timestamptz);
@@ -205,5 +205,47 @@ ALTER TABLE public.booking_client_packages DROP COLUMN IF EXISTS subscription_id
 DROP TABLE IF EXISTS public.booking_subscription_payments;
 DROP TABLE IF EXISTS public.booking_subscriptions;
 DROP TABLE IF EXISTS public.booking_subscription_plans;
+
+-- booking_payments_change volta à definição da 117 (sem a recusa por assinatura viva).
+CREATE OR REPLACE FUNCTION public.booking_payments_change(
+  p_account_id UUID,
+  p_patch JSONB,
+  p_check_open BOOLEAN
+) RETURNS public.booking_payment_settings
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_row public.booking_payment_settings;
+BEGIN
+  PERFORM 1 FROM public.booking_payment_settings WHERE account_id = p_account_id FOR UPDATE;
+  IF p_check_open AND EXISTS (
+       SELECT 1 FROM public.booking_deposits d JOIN public.calendar_events e ON e.id = d.event_id
+        WHERE d.account_id = p_account_id
+          AND (d.status = 'pending' OR (d.status = 'paid' AND e.status NOT IN ('completed', 'no_show')))
+     ) THEN
+    RAISE EXCEPTION 'booking_payments_busy' USING ERRCODE = 'AG017';
+  END IF;
+  INSERT INTO public.booking_payment_settings AS s
+    (account_id, asaas_env, asaas_key_enc, webhook_token_hash, webhook_path_id, asaas_webhook_id, deposit_mode, version)
+  VALUES
+    (p_account_id, p_patch->>'asaas_env', p_patch->>'asaas_key_enc', p_patch->>'webhook_token_hash',
+     p_patch->>'webhook_path_id', p_patch->>'asaas_webhook_id', COALESCE(p_patch->>'deposit_mode', 'none'), 1)
+  ON CONFLICT (account_id) DO UPDATE SET
+    asaas_env = EXCLUDED.asaas_env,
+    asaas_key_enc = EXCLUDED.asaas_key_enc,
+    webhook_token_hash = EXCLUDED.webhook_token_hash,
+    webhook_path_id = EXCLUDED.webhook_path_id,
+    asaas_webhook_id = EXCLUDED.asaas_webhook_id,
+    deposit_mode = CASE WHEN p_patch ? 'deposit_mode' THEN EXCLUDED.deposit_mode ELSE s.deposit_mode END,
+    version = s.version + 1
+  RETURNING * INTO v_row;
+  RETURN v_row;
+END;
+$$;
+ALTER FUNCTION public.booking_payments_change(uuid, jsonb, boolean) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.booking_payments_change(uuid, jsonb, boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.booking_payments_change(uuid, jsonb, boolean) TO service_role;
 
 COMMIT;

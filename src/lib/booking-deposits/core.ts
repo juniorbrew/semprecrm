@@ -86,6 +86,8 @@ export interface AsaasPaymentView {
   externalReference?: string
   /** The Asaas subscription that made this charge (migration 121); absent for a one-off charge. */
   subscription?: string
+  /** The day the charge is due, `YYYY-MM-DD` (subscriptions: the month it pays for). */
+  dueDate?: string
   /** A refund in the charge's refunds list not finished or cancelled yet (e.g. waiting for the company to authorize it). */
   refundInProgress?: boolean
 }

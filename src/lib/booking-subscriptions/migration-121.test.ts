@@ -53,6 +53,7 @@ describe('migration 121 contract', () => {
       'public.booking_subscription_mark_cancelled',
       'public.booking_subscription_cancel_failed',
       'public.booking_subscriptions_to_settle',
+      'public.booking_payments_change',
       'public.booking_cash_summary',
       'public.booking_cash_close_day',
     ])

@@ -175,6 +175,20 @@ SELECT pg_temp.assert_true((SELECT current_period_end = (SELECT max(expires_at) 
 SELECT pg_temp.assert_true((SELECT (j->>'subscriptions_pix_count')::int = 1 AND (j->>'subscriptions_pix_cents')::int = 12000 AND (j->>'cash_cents')::int = 5000
   FROM (SELECT booking_cash_summary((SELECT acc_a FROM t), pg_temp.actor('a2'), (now() AT TIME ZONE booking_account_tz((SELECT acc_a FROM t)))::date) AS j) x), 'a mensalidade paid through Asaas is "Pix pelo Asaas" and does not sum into the counter');
 
+-- ================= changing the Asaas connection with a live subscription =================
+SET LOCAL ROLE service_role;
+SELECT pg_temp.fails(format($q$SELECT booking_payments_change(%L, '{"asaas_env":"sandbox"}'::jsonb, true)$q$, (SELECT acc_a FROM t)), 'AG017', 'swapping or disconnecting the Asaas is refused while a subscription is live');
+RESET ROLE;
+
+-- ================= a skipped month: the paid charge covers ITS month =================
+SAVEPOINT skipped;
+SET LOCAL ROLE service_role;
+SELECT pg_temp.assert_true((SELECT (j->>'period_start')::timestamptz >= (SELECT current_period_end + interval '27 days' FROM booking_subscriptions WHERE id = (SELECT s1 FROM t))
+  FROM (SELECT booking_subscription_record_payment((SELECT acc_a FROM t), (SELECT s1 FROM t), 'pay_skip', 12000,
+        ((SELECT current_period_end FROM booking_subscriptions WHERE id = (SELECT s1 FROM t)) + interval '2 months')::date) AS j) x), 'a charge paid after a skipped month starts at its own due date, not one period behind');
+RESET ROLE;
+ROLLBACK TO SAVEPOINT skipped;
+
 -- ================= sessions do not accumulate =================
 -- Month 1 ends (its package expires) with 4 sessions unused: only month 2's 4 sessions remain, not 8.
 UPDATE booking_client_packages SET expires_at = now() - interval '1 minute' WHERE subscription_id = (SELECT s1 FROM t) AND period_start < now() + interval '1 day';

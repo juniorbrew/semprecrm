@@ -291,6 +291,10 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'booking_subscription_unavailable' USING ERRCODE = 'AG021';
   END IF;
+  -- O valor que foi para o Asaas é o do plano de agora: se o preço mudou no meio da venda, nada é vendido.
+  IF v_plan.price_cents <> (p_row->>'price_cents')::integer THEN
+    RAISE EXCEPTION 'booking_payments_changed' USING ERRCODE = 'AG017';
+  END IF;
   IF NOT EXISTS (
        SELECT 1 FROM public.contacts c
         WHERE c.id = (p_row->>'contact_id')::uuid AND c.account_id = p_account_id AND c.anonymized_at IS NULL) THEN
@@ -397,7 +401,8 @@ CREATE OR REPLACE FUNCTION public.booking_subscription_record_payment(
   p_account_id UUID,
   p_subscription_id UUID,
   p_asaas_payment_id TEXT,
-  p_cents INTEGER
+  p_cents INTEGER,
+  p_due_date DATE DEFAULT NULL
 ) RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -437,7 +442,10 @@ BEGIN
     v_start := now();
     v_kind := 'activated';
   ELSE
-    v_start := v_sub.current_period_end;
+    -- O período começa no fim do anterior; se um mês ficou sem pagar, a cobrança paga vale o mês dela (vencimento no Asaas),
+    -- e não o mês perdido: quem paga em dia nunca fica um período atrás para sempre.
+    v_start := GREATEST(v_sub.current_period_end,
+                        COALESCE((p_due_date::timestamp) AT TIME ZONE public.booking_account_tz(p_account_id), v_sub.current_period_end));
     v_kind := 'renewed';
   END IF;
   v_end := public.booking_subscription_period_end(p_account_id, v_start);
@@ -452,9 +460,9 @@ BEGIN
   RETURN jsonb_build_object('outcome', v_kind, 'package_id', v_pkg, 'period_start', v_start, 'period_end', v_end);
 END;
 $$;
-ALTER FUNCTION public.booking_subscription_record_payment(uuid, uuid, text, integer) OWNER TO postgres;
-REVOKE ALL ON FUNCTION public.booking_subscription_record_payment(uuid, uuid, text, integer) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.booking_subscription_record_payment(uuid, uuid, text, integer) TO service_role;
+ALTER FUNCTION public.booking_subscription_record_payment(uuid, uuid, text, integer, date) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.booking_subscription_record_payment(uuid, uuid, text, integer, date) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.booking_subscription_record_payment(uuid, uuid, text, integer, date) TO service_role;
 
 -- ---- booking_subscription_void_pending -------------------------------------------------------------------------
 -- Primeira mensalidade que não foi paga: a assinatura e a cobrança já foram apagadas no Asaas; aqui a assinatura pendente vira
@@ -631,6 +639,53 @@ $$;
 ALTER FUNCTION public.booking_subscriptions_to_settle(integer) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.booking_subscriptions_to_settle(integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.booking_subscriptions_to_settle(integer) TO service_role;
+
+-- ---- booking_payments_change: trocar/desconectar o Asaas com assinatura viva ------------------------------------------
+-- Uma assinatura continua sendo cobrada na conta Asaas antiga e o webhook novo não a reconhece: recusa (AG017) enquanto houver
+-- contrato pendente, ativo ou cancelando. Cancele as assinaturas antes.
+CREATE OR REPLACE FUNCTION public.booking_payments_change(
+  p_account_id UUID,
+  p_patch JSONB,
+  p_check_open BOOLEAN
+) RETURNS public.booking_payment_settings
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_row public.booking_payment_settings;
+BEGIN
+  PERFORM 1 FROM public.booking_payment_settings WHERE account_id = p_account_id FOR UPDATE;
+  IF p_check_open AND EXISTS (
+       SELECT 1 FROM public.booking_deposits d JOIN public.calendar_events e ON e.id = d.event_id
+        WHERE d.account_id = p_account_id
+          AND (d.status = 'pending' OR (d.status = 'paid' AND e.status NOT IN ('completed', 'no_show')))
+     ) OR (p_check_open AND EXISTS (
+       SELECT 1 FROM public.booking_subscriptions su
+        WHERE su.account_id = p_account_id AND su.status IN ('pending', 'active', 'cancel_pending')
+     )) THEN
+    RAISE EXCEPTION 'booking_payments_busy' USING ERRCODE = 'AG017';
+  END IF;
+  INSERT INTO public.booking_payment_settings AS s
+    (account_id, asaas_env, asaas_key_enc, webhook_token_hash, webhook_path_id, asaas_webhook_id, deposit_mode, version)
+  VALUES
+    (p_account_id, p_patch->>'asaas_env', p_patch->>'asaas_key_enc', p_patch->>'webhook_token_hash',
+     p_patch->>'webhook_path_id', p_patch->>'asaas_webhook_id', COALESCE(p_patch->>'deposit_mode', 'none'), 1)
+  ON CONFLICT (account_id) DO UPDATE SET
+    asaas_env = EXCLUDED.asaas_env,
+    asaas_key_enc = EXCLUDED.asaas_key_enc,
+    webhook_token_hash = EXCLUDED.webhook_token_hash,
+    webhook_path_id = EXCLUDED.webhook_path_id,
+    asaas_webhook_id = EXCLUDED.asaas_webhook_id,
+    deposit_mode = CASE WHEN p_patch ? 'deposit_mode' THEN EXCLUDED.deposit_mode ELSE s.deposit_mode END,
+    version = s.version + 1
+  RETURNING * INTO v_row;
+  RETURN v_row;
+END;
+$$;
+ALTER FUNCTION public.booking_payments_change(uuid, jsonb, boolean) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.booking_payments_change(uuid, jsonb, boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.booking_payments_change(uuid, jsonb, boolean) TO service_role;
 
 -- ---- cash register: subscriptions ------------------------------------------------------------------------------------------
 -- A primeira mensalidade vendida no balcão entra nas formas de pagamento ("Recebido no balcão" e a gaveta) e é listada como
