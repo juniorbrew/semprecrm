@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { config as middlewareConfig } from '@/middleware';
+import { config as middlewareConfig } from '@/proxy';
 import { appManifest as manifest } from '@/lib/pwa/app-manifest';
 import { GET as manifestGET } from './manifest.webmanifest/route';
 import { ICON_VARIANTS } from '@/lib/pwa/icon-variants';

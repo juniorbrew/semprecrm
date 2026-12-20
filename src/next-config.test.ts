@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import nextConfig from '../next.config'
-import { config as middlewareConfig } from './middleware'
+import { config as middlewareConfig } from './proxy'
 
 describe('next.config security', () => {
   it('does not advertise x-powered-by', () => {
