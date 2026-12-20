@@ -168,7 +168,7 @@ export async function voidSubscription(
   db: Db,
   deps: DepositDeps,
   row: SubscriptionPayRow,
-  by?: { actorId: string; reason: string },
+  by?: { actorId?: string; reason: string },
 ): Promise<'voided' | 'paid' | 'skipped'> {
   const api = deps.client(await settingsFor(db, row.account_id))
   const settle = async (): Promise<'paid' | 'skipped' | null> => {
@@ -196,8 +196,8 @@ export async function voidSubscription(
   const res = await db.rpc('booking_subscription_void_pending', {
     p_account_id: row.account_id,
     p_id: row.id,
-    // Only when an admin cancels: who and why stay on record (the sweep has no actor).
-    ...(by ? { p_actor_id: by.actorId, p_reason: by.reason } : {}),
+    // The admin: who and why stay on record, with an audit row. The customer giving up: only the reason. The sweep passes nothing.
+    ...(by ? { p_actor_id: by.actorId ?? null, p_reason: by.reason } : {}),
   })
   if (res.error) fail('subscription void', res.error)
   return res.data === true ? 'voided' : 'skipped'
@@ -247,7 +247,7 @@ export async function cancelSubscription(db: Db, deps: DepositDeps, input: Cance
   const row = await rowById(db, input.id)
   if (!row || row.account_id !== input.accountId || (input.contactId && row.contact_id !== input.contactId)) throw new SubscriptionError('Assinatura não encontrada.', 404)
   if (row.status === 'pending') {
-    const by = input.actorId ? { actorId: input.actorId, reason: input.reason ?? '' } : undefined
+    const by = input.actorId ? { actorId: input.actorId, reason: input.reason ?? '' } : { reason: 'Cancelada pelo cliente' }
     const r = await voidSubscription(db, deps, row, by)
     if (r === 'voided') return 'cancelled'
     if (r === 'skipped') throw new SubscriptionError('A situação da assinatura mudou. Atualize a tela.', 409)

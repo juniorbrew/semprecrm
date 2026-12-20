@@ -282,13 +282,13 @@ export function MyPackages({ page, signedIn }: { page: { slug: string; timezone:
     }
   }, [signedIn, page.slug, version])
 
-  const cancel = async (id: string) => {
+  const cancel = async (id: string, unpaid = false) => {
     if (busy) return
     setBusy(true)
     const r = await api<{ ok: boolean; state?: string }>(page.slug, `/assinaturas/${id}/cancelar`, { method: 'POST', body: '{}' })
     setBusy(false)
     setConfirmCancel(null)
-    setNotice(r.ok ? (r.data.state === 'pending' ? 'Cancelamento pedido — confirmando com o Asaas. O mês já pago continua valendo até o fim.' : 'Assinatura cancelada. O mês já pago continua valendo até o fim.') : (r.data.error ?? 'Não foi possível cancelar. Tente novamente.'))
+    setNotice(r.ok ? (unpaid ? 'Assinatura cancelada. Nada foi cobrado.' : r.data.state === 'pending' ? 'Cancelamento pedido — confirmando com o Asaas. O mês já pago continua valendo até o fim.' : 'Assinatura cancelada. O mês já pago continua valendo até o fim.') : (r.data.error ?? 'Não foi possível cancelar. Tente novamente.'))
     load()
   }
 
@@ -332,9 +332,14 @@ export function MyPackages({ page, signedIn }: { page: { slug: string; timezone:
           {s.state === 'pending' ? (
             <>
               <p className="text-xs font-medium text-amber-700 dark:text-amber-300">Aguardando o pagamento da primeira mensalidade</p>
-              <Button size="sm" className="mt-1 w-fit" onClick={() => setPaying({ id: s.id, kind: 'subscription' })}>
-                Pagar com Pix
-              </Button>
+              <div className="mt-1 flex gap-2">
+                <Button size="sm" onClick={() => setPaying({ id: s.id, kind: 'subscription' })}>
+                  Pagar com Pix
+                </Button>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void cancel(s.id, true)}>
+                  Desistir
+                </Button>
+              </div>
             </>
           ) : (
             <>

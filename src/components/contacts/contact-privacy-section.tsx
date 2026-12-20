@@ -143,7 +143,12 @@ export function ContactPrivacySection({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ confirm: confirm.trim() }),
       });
-      const body = (await res.json().catch(() => null)) as { error?: string; ok?: boolean } | null;
+      const body = (await res.json().catch(() => null)) as { error?: string; ok?: boolean; code?: string } | null;
+      // A live monthly subscription: the server says what to do first (cancel it), in Portuguese.
+      if (res.status === 409 && body?.code === 'live_subscription') {
+        toast.error(body.error ?? t('Could not anonymize the contact'));
+        return;
+      }
       if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
       setDialogOpen(false);
       setConfirm('');
