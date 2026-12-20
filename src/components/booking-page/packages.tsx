@@ -15,7 +15,6 @@ import { formatPrice } from '@/lib/agenda/ui'
 import { PACKAGE_PIX_MINUTES } from '@/lib/booking-packages/core'
 import type { MyPackage, PublicPackage } from '@/lib/booking-packages/service'
 import type { SessionInfo } from '@/lib/booking-page/server'
-import { SUBSCRIPTION_PIX_MINUTES } from '@/lib/booking-subscriptions/core'
 import type { MySubscription, PublicPlan } from '@/lib/booking-subscriptions/service'
 
 import { api } from './client-api'
@@ -166,7 +165,7 @@ export function PackagesTab({
           kind={isPlan ? 'subscription' : 'package'}
           summary={`${isPlan ? 'Assinatura' : 'Pacote'} ${chosen.name}`}
           cents={chosen.price_cents}
-          holdMinutes={isPlan ? SUBSCRIPTION_PIX_MINUTES : PACKAGE_PIX_MINUTES}
+          holdMinutes={PACKAGE_PIX_MINUTES}
           changeLimitHours={null}
           busy={busy}
           error={error}
