@@ -9,7 +9,7 @@ import {
 } from '@/lib/auth/mfa'
 import { SUPABASE_AUTH_COOKIE_NAME, supabaseServerUrl } from '@/lib/supabase/url'
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request })
 
   const supabase = createServerClient(
