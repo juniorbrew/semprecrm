@@ -82,7 +82,7 @@ function makeWorld(over: { settings?: Partial<PaymentSettings>; plan?: Row } = {
     if (fn === 'booking_subscription_void_pending') {
       const s = find(args.p_account_id, args.p_id)
       if (!s || s.status !== 'pending') return { data: false, error: null }
-      Object.assign(s, { status: 'cancelled', cancel_reason: args.p_actor_id ? args.p_reason : 'Pix não pago no prazo', cancelled_by: args.p_actor_id ?? null })
+      Object.assign(s, { status: 'cancelled', cancel_reason: args.p_actor_id ? args.p_reason : (args.p_reason || 'Pix não pago no prazo'), cancelled_by: args.p_actor_id ?? null })
       return { data: true, error: null }
     }
     if (fn === 'booking_subscription_cancel') {
@@ -414,6 +414,14 @@ describe('cancelling', () => {
     expect(w.asaas.subscriptions.get('sub_1')?.deleted).toBe(true)
     expect(w.sub()).toMatchObject({ status: 'cancelled', cancel_reason: 'Mudou de cidade', cancelled_by: ACTOR })
     expect(w.tables.booking_client_packages).toHaveLength(1)
+  })
+
+  it('a customer giving up an unpaid first Pix records why, not "Pix não pago no prazo"', async () => {
+    const w = makeWorld()
+    await subscribe(w)
+    expect(await cancelSubscription(w.db, w.deps, { accountId: ACC, id: w.sub()!.id as string, contactId: CONTACT })).toBe('cancelled')
+    expect(w.sub()).toMatchObject({ status: 'cancelled', cancel_reason: 'Cancelada pelo cliente' })
+    expect(w.asaas.subscriptions.get('sub_1')?.deleted).toBe(true)
   })
 
   it('the customer cancels only his own', async () => {

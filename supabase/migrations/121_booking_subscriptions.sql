@@ -493,7 +493,7 @@ BEGIN
   END IF;
   UPDATE public.booking_subscriptions
      SET status = 'cancelled', cancelled_at = now(), cancelled_by = p_actor_id,
-         cancel_reason = CASE WHEN p_actor_id IS NULL THEN 'Pix não pago no prazo' ELSE btrim(p_reason) END
+         cancel_reason = CASE WHEN p_actor_id IS NULL THEN COALESCE(NULLIF(left(btrim(p_reason), 200), ''), 'Pix não pago no prazo') ELSE btrim(p_reason) END
    WHERE id = p_id AND account_id = p_account_id AND status = 'pending'
    RETURNING * INTO v_row;
   IF NOT FOUND THEN
