@@ -71,6 +71,13 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions): VoiceRecorde
     };
   }, [clearTimer]);
 
+  const stop = useCallback(() => {
+    clearTimer();
+    setRecording(false);
+    void recorderRef.current?.stop().catch(() => {});
+    recorderRef.current = null;
+  }, [clearTimer]);
+
   const start = useCallback(async () => {
     if (recorderRef.current) return;
     if (
@@ -111,20 +118,20 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions): VoiceRecorde
       timerRef.current = setInterval(() => {
         secondsRef.current += 1;
         setSeconds(secondsRef.current);
+        // Auto-stop at the cap so a forgotten recording cannot grow forever.
+        if (
+          secondsRef.current >=
+          (optionsRef.current.maxSeconds ?? VOICE_RECORDING_MAX_SECONDS)
+        ) {
+          stop();
+        }
       }, 1000);
     } catch {
       void recorderRef.current?.stop().catch(() => {});
       recorderRef.current = null;
       optionsRef.current.onError?.("denied");
     }
-  }, []);
-
-  const stop = useCallback(() => {
-    clearTimer();
-    setRecording(false);
-    void recorderRef.current?.stop().catch(() => {});
-    recorderRef.current = null;
-  }, [clearTimer]);
+  }, [stop]);
 
   const cancel = useCallback(() => {
     cancelledRef.current = true;
@@ -133,11 +140,6 @@ export function useVoiceRecorder(options: UseVoiceRecorderOptions): VoiceRecorde
     void recorderRef.current?.stop().catch(() => {});
     recorderRef.current = null;
   }, [clearTimer]);
-
-  // Auto-stop at the cap so a forgotten recording cannot grow forever.
-  useEffect(() => {
-    if (recording && seconds >= maxSeconds) stop();
-  }, [recording, seconds, maxSeconds, stop]);
 
   return { recording, seconds, maxSeconds, start, stop, cancel };
 }

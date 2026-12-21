@@ -190,7 +190,7 @@ export function AgentConfigForm({
   const errors = useMemo(() => draftErrors(draft), [draft]);
   const shownErrors = tried ? errors : {};
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(draftFromAgent(agent)), [draft, agent]);
-  const zones = useMemo(timeZones, []);
+  const zones = useMemo(() => timeZones(), []);
   const ro = !canEdit;
   // Booking needs the Agenda module; the server checks it again before each booking.
   const { ready: entitlementsReady, modules } = useEntitlements();

@@ -375,10 +375,11 @@ function FlowCanvasInner() {
   }, [builderNodes, entryNodeId, flashKey, autoLayoutPositions, t]);
 
   const [rfNodes, setRfNodes] = useState<RfNode<NodeData>[]>(derivedRfNodes);
-
-  useEffect(() => {
+  const [prevDerivedRfNodes, setPrevDerivedRfNodes] = useState(derivedRfNodes);
+  if (prevDerivedRfNodes !== derivedRfNodes) {
+    setPrevDerivedRfNodes(derivedRfNodes);
     setRfNodes(derivedRfNodes);
-  }, [derivedRfNodes]);
+  }
 
   const rfEdges = useMemo(() => {
     const canvasEdges = deriveCanvasEdges(builderNodes);

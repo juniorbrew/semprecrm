@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { useAuth } from '@/hooks/use-auth'
 import { useLanguage } from '@/hooks/use-language'
@@ -25,12 +25,22 @@ export function ResolutionTimeCard({ refreshToken = 0 }: { refreshToken?: number
   const [data, setData] = useState<Partial<Record<TeamPeriod, ResolutionTimeResult>>>({})
   const [loading, setLoading] = useState(true)
 
-  const load = useCallback(
-    async (p: TeamPeriod, invalidate: boolean) => {
-      if (!accountId) return
+  // What the load effect fetches next; `invalidate` drops the other cached periods.
+  const [request, setRequest] = useState<{ p: TeamPeriod; invalidate: boolean }>({ p: 30, invalidate: true })
+  // Refresh button: reload the current period.
+  const [prevToken, setPrevToken] = useState(refreshToken)
+  if (prevToken !== refreshToken) {
+    setPrevToken(refreshToken)
+    setRequest({ p: period, invalidate: true })
+  }
+
+  useEffect(() => {
+    if (!accountId) return
+    const { p, invalidate } = request
+    async function load(id: string) {
       setLoading(true)
       try {
-        const result = await loadResolutionTime(createClient(), accountId, p)
+        const result = await loadResolutionTime(createClient(), id, p)
         setData((prev) => (invalidate ? { [p]: result } : { ...prev, [p]: result }))
       } catch (err) {
         console.error('[dashboard] resolution time failed:', err)
@@ -38,18 +48,13 @@ export function ResolutionTimeCard({ refreshToken = 0 }: { refreshToken?: number
       } finally {
         setLoading(false)
       }
-    },
-    [accountId],
-  )
-
-  useEffect(() => {
-    void load(period, true)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- period switches load on their own
-  }, [load, refreshToken])
+    }
+    void load(accountId)
+  }, [accountId, request])
 
   const handlePeriod = (p: TeamPeriod) => {
     setPeriod(p)
-    if (!data[p]) void load(p, false)
+    if (!data[p]) setRequest({ p, invalidate: false })
   }
 
   const result = data[period]

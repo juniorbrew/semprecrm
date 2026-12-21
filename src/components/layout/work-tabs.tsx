@@ -71,19 +71,21 @@ export function WorkTabs({
   const activeKey = useMemo(() => findActiveItem(items, pathname)?.href ?? null, [items, pathname]);
   const homeItem = homeHref ? itemByHref.get(homeHref) ?? null : null;
 
-  const [state, setState] = useState<{ owner: string | null; tabs: WorkTab[] }>({ owner: null, tabs: [] });
-  const tabs = useMemo(() => (state.owner === owner ? state.tabs : []), [state, owner]);
-  useEffect(() => {
-    setState({ owner, tabs: readTabs(owner) });
-  }, [owner]);
-
-  // The current URL opens / activates its item's tab (menu, panel, palette, link or history).
-  useEffect(() => {
-    if (!activeKey || state.owner !== owner) return;
-    const href = tabHrefFor(activeKey, pathname, query);
-    if (!href) return;
-    setState((prev) => ({ ...prev, tabs: upsertTab(prev.tabs, activeKey, href, homeHref) }));
-  }, [activeKey, pathname, query, owner, state.owner, homeHref]);
+  const [state, setState] = useState<{ owner: string | null; tabs: WorkTab[]; sync: string }>({
+    owner: null,
+    tabs: [],
+    sync: "",
+  });
+  // Adjusted while rendering (not in an effect): a new owner loads its stored tabs, and the
+  // current URL opens / activates its item's tab (menu, panel, palette, link or history).
+  const syncKey = `${owner}|${activeKey}|${pathname}|${query}|${homeHref}`;
+  if (state.sync !== syncKey) {
+    let next = state.owner === owner ? state.tabs : readTabs(owner);
+    const href = activeKey ? tabHrefFor(activeKey, pathname, query) : null;
+    if (activeKey && href) next = upsertTab(next, activeKey, href, homeHref);
+    setState({ owner, tabs: next, sync: syncKey });
+  }
+  const tabs = state.tabs;
 
   useEffect(() => {
     if (state.owner === owner) writeTabs(owner, tabs);

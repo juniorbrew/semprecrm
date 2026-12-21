@@ -1137,14 +1137,16 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
   // The trigger opens in the inspector by default so the right-hand
   // panel is never blank on first paint (docked layout only — see the
   // effect below for the narrow/sheet case).
-  const [selection, setSelection] = useState<Selection>({ kind: "trigger" })
   const isWide = useMediaQuery("(min-width: 1024px)", true)
+  const [selection, setSelection] = useState<Selection>(isWide ? { kind: "trigger" } : null)
 
   // Below lg the inspector is a slide-over sheet; never auto-open it
   // (on mount, or when the viewport shrinks) — wait for a tap.
-  useEffect(() => {
+  const [prevWide, setPrevWide] = useState(isWide)
+  if (prevWide !== isWide) {
+    setPrevWide(isWide)
     if (!isWide) setSelection(null)
-  }, [isWide])
+  }
 
   const dirty = useMemo(
     () => JSON.stringify(state) !== JSON.stringify(baseline),
