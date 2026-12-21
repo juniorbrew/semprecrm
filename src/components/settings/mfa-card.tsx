@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { Check, Copy, Loader2, Smartphone } from 'lucide-react';
 
@@ -91,13 +91,16 @@ export function MfaCard() {
 
   // Mirror the shared factor list into the card's stage, except while
   // an enrollment is in progress (the list still says "off" then).
-  useEffect(() => {
-    if (!mfaReady) return;
-    setStage((prev) => {
-      if (prev === 'enrolling') return prev;
-      return verifiedFactor ? 'on' : 'off';
-    });
-  }, [mfaReady, verifiedFactor]);
+  const [mirrored, setMirrored] = useState<{ ready: boolean; factor: typeof verifiedFactor } | null>(null);
+  if (mirrored?.ready !== mfaReady || mirrored?.factor !== verifiedFactor) {
+    setMirrored({ ready: mfaReady, factor: verifiedFactor });
+    if (mfaReady) {
+      setStage((prev) => {
+        if (prev === 'enrolling') return prev;
+        return verifiedFactor ? 'on' : 'off';
+      });
+    }
+  }
 
   const startEnrollment = useCallback(async () => {
     setBusy(true);

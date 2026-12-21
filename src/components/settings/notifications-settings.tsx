@@ -90,28 +90,36 @@ export function NotificationsSettings() {
   );
   const [savingPref, setSavingPref] = useState<PushEventKind | null>(null);
 
-  useEffect(() => {
+  const [seededPrefs, setSeededPrefs] = useState(profile?.notification_prefs);
+  if (seededPrefs !== profile?.notification_prefs) {
+    setSeededPrefs(profile?.notification_prefs);
     setPrefs(parseNotificationPrefs(profile?.notification_prefs));
-  }, [profile?.notification_prefs]);
+  }
 
-  const refreshLocal = useCallback(async () => {
-    setPermission(getPermissionState());
-    const sub = await getCurrentSubscription();
-    setThisBrowserEndpoint(sub?.endpoint ?? null);
-  }, []);
+  const refreshLocal = useCallback(
+    () =>
+      getCurrentSubscription().then((sub) => {
+        setPermission(getPermissionState());
+        setThisBrowserEndpoint(sub?.endpoint ?? null);
+      }),
+    [],
+  );
 
-  const loadSubs = useCallback(async () => {
-    try {
-      const res = await fetch('/api/push/subscriptions', { cache: 'no-store' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const body = (await res.json()) as { subscriptions: SubscriptionRow[]; configured: boolean };
-      setSubs(body.subscriptions ?? []);
-      setConfigured(!!body.configured && !!vapidPublicKey());
-    } catch (err) {
-      console.error('[notifications] load failed:', err);
-      setSubs([]);
-    }
-  }, []);
+  const loadSubs = useCallback(
+    () =>
+      fetch('/api/push/subscriptions', { cache: 'no-store' })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const body = (await res.json()) as { subscriptions: SubscriptionRow[]; configured: boolean };
+          setSubs(body.subscriptions ?? []);
+          setConfigured(!!body.configured && !!vapidPublicKey());
+        })
+        .catch((err) => {
+          console.error('[notifications] load failed:', err);
+          setSubs([]);
+        }),
+    [],
+  );
 
   useEffect(() => {
     void refreshLocal();

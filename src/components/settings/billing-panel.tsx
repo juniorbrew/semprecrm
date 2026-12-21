@@ -54,15 +54,18 @@ export function BillingPanel() {
   const [payUrl, setPayUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const reload = useCallback(async () => {
-    try {
-      const res = await fetch('/api/billing/overview', { cache: 'no-store' });
-      if (!res.ok) throw new Error(String(res.status));
-      setLoad({ state: 'ready', data: (await res.json()) as BillingOverview });
-    } catch {
-      setLoad((prev) => (prev.state === 'ready' ? prev : { state: 'error' }));
-    }
-  }, []);
+  const reload = useCallback(
+    () =>
+      fetch('/api/billing/overview', { cache: 'no-store' })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(String(res.status));
+          setLoad({ state: 'ready', data: (await res.json()) as BillingOverview });
+        })
+        .catch(() => {
+          setLoad((prev) => (prev.state === 'ready' ? prev : { state: 'error' }));
+        }),
+    [],
+  );
 
   useEffect(() => {
     void reload();

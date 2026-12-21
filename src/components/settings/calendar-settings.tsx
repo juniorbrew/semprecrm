@@ -63,17 +63,20 @@ export function CalendarSettings() {
   const [data, setData] = useState<ConnectionsPayload | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch('/api/integrations/calendar/connections', { cache: 'no-store' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setData((await res.json()) as ConnectionsPayload);
-    } catch (err) {
-      console.error('[calendar-settings] load failed:', err);
-      setData({ configured: { google: false, microsoft: false }, connections: [] });
-      toast.error(t('Failed to load the calendar connections'));
-    }
-  }, [t]);
+  const load = useCallback(
+    () =>
+      fetch('/api/integrations/calendar/connections', { cache: 'no-store' })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          setData((await res.json()) as ConnectionsPayload);
+        })
+        .catch((err) => {
+          console.error('[calendar-settings] load failed:', err);
+          setData({ configured: { google: false, microsoft: false }, connections: [] });
+          toast.error(t('Failed to load the calendar connections'));
+        }),
+    [t],
+  );
 
   useEffect(() => {
     void load();

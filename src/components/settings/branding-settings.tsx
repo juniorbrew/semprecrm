@@ -63,31 +63,29 @@ export function BrandingSettings() {
   const [appName, setAppName] = useState(branding.app_name);
   const [color, setColor] = useState(branding.primary_color ?? '');
   const [logoUrl, setLogoUrl] = useState<string | null>(branding.logo_url);
-  const [pendingLogo, setPendingLogo] = useState<File | null>(null);
-  const [pendingPreview, setPendingPreview] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ file: File; url: string } | null>(null);
+  const pendingLogo = pending?.file ?? null;
+  const pendingPreview = pending?.url ?? null;
   const [removeLogo, setRemoveLogo] = useState(false);
   const [saving, setSaving] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Re-seed when the account row (re)loads.
-  useEffect(() => {
+  const [seededBranding, setSeededBranding] = useState(branding);
+  if (seededBranding !== branding) {
+    setSeededBranding(branding);
     setAppName(branding.app_name);
     setColor(branding.primary_color ?? '');
     setLogoUrl(branding.logo_url);
-    setPendingLogo(null);
-    setPendingPreview(null);
+    setPending(null);
     setRemoveLogo(false);
-  }, [branding]);
+  }
 
+  // The preview's object URL is released when it is replaced, cleared or on unmount.
   useEffect(() => {
-    if (!pendingLogo) {
-      setPendingPreview(null);
-      return;
-    }
-    const url = URL.createObjectURL(pendingLogo);
-    setPendingPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [pendingLogo]);
+    if (!pendingPreview) return;
+    return () => URL.revokeObjectURL(pendingPreview);
+  }, [pendingPreview]);
 
   const normalizedColor = color.trim() ? normalizeHexColor(color) : null;
   const colorValid = color.trim() === '' || normalizedColor !== null;
@@ -118,7 +116,7 @@ export function BrandingSettings() {
       toast.error(t('The logo must be 512 KB or smaller.'));
       return;
     }
-    setPendingLogo(file);
+    setPending({ file, url: URL.createObjectURL(file) });
     setRemoveLogo(false);
   }
 
@@ -274,7 +272,7 @@ export function BrandingSettings() {
                   size="sm"
                   disabled={disabled}
                   onClick={() => {
-                    setPendingLogo(null);
+                    setPending(null);
                     setRemoveLogo(true);
                   }}
                   className="text-muted-foreground hover:text-destructive"

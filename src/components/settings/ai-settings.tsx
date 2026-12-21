@@ -121,17 +121,21 @@ export function AiSettings() {
     setEnabled(s.settings.enabled);
   }, [language]);
 
-  const load = useCallback(async () => {
-    setLoadError(false);
-    try {
-      const res = await fetch("/api/ai/settings", { cache: "no-store" });
-      if (!res.ok) throw new Error(await readError(res));
-      seed((await res.json()) as AiState);
-    } catch (err) {
-      console.error("[ai-settings] load failed:", err);
-      setLoadError(true);
-    }
-  }, [seed]);
+  const load = useCallback(
+    () =>
+      fetch("/api/ai/settings", { cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) throw new Error(await readError(res));
+          const body = (await res.json()) as AiState;
+          setLoadError(false);
+          seed(body);
+        })
+        .catch((err) => {
+          console.error("[ai-settings] load failed:", err);
+          setLoadError(true);
+        }),
+    [seed],
+  );
 
   useEffect(() => {
     if (!profileLoading && canManageMembers && moduleOn) void load();
@@ -327,7 +331,10 @@ export function AiSettings() {
           <Alert>
             <AlertTitle className="mb-1 text-foreground">{t("Could not load the AI settings")}</AlertTitle>
             <AlertDescription className="text-sm text-muted-foreground">
-              <Button size="sm" variant="outline" onClick={() => void load()}>
+              <Button size="sm" variant="outline" onClick={() => {
+                  setLoadError(false);
+                  void load();
+                }}>
                 {t("Try again")}
               </Button>
             </AlertDescription>

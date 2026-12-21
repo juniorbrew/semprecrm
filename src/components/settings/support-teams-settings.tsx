@@ -73,13 +73,15 @@ export function TeamsSettings({ readOnly }: { readOnly: boolean }) {
   const archived = useMemo(() => all.filter((t) => t.archived_at), [all]);
   const [showArchived, setShowArchived] = useState(false);
 
-  const reloadMembers = useCallback(async () => {
-    if (!accountId) return;
-    try {
-      setMembers(await listTeamMembers(createClient(), accountId));
-    } catch (err) {
-      console.error(err);
-    }
+  const reloadMembers = useCallback(() => {
+    if (!accountId) return Promise.resolve();
+    return listTeamMembers(createClient(), accountId)
+      .then((rows) => {
+        setMembers(rows);
+      })
+      .catch((err) => {
+        console.error(err);
+      });
   }, [accountId]);
 
   useEffect(() => {

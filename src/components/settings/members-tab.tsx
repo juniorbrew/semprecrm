@@ -133,41 +133,44 @@ export function MembersTab() {
     null,
   );
 
-  const loadEverything = useCallback(async () => {
-    try {
-      const [mres, ires] = await Promise.all([
+  const loadEverything = useCallback(
+    () =>
+      Promise.all([
         fetch('/api/account/members', { cache: 'no-store' }),
         canManageMembers
           ? fetch('/api/account/invitations', { cache: 'no-store' })
           : Promise.resolve(null),
-      ]);
+      ])
+        .then(async ([mres, ires]) => {
+          if (!mres.ok) {
+            const payload = await mres.json().catch(() => ({}));
+            toast.error(payload.error || t('Failed to load members'));
+            return;
+          }
+          const mdata = (await mres.json()) as { members: Member[] };
+          setMembers(mdata.members);
 
-      if (!mres.ok) {
-        const payload = await mres.json().catch(() => ({}));
-        toast.error(payload.error || t('Failed to load members'));
-        return;
-      }
-      const mdata = (await mres.json()) as { members: Member[] };
-      setMembers(mdata.members);
-
-      if (ires) {
-        if (!ires.ok) {
-          const payload = await ires.json().catch(() => ({}));
-          toast.error(payload.error || t('Failed to load invitations'));
-          return;
-        }
-        const idata = (await ires.json()) as { invitations: Invitation[] };
-        setInvitations(idata.invitations);
-      } else {
-        setInvitations([]);
-      }
-    } catch (err) {
-      console.error('[MembersTab] load error:', err);
-      toast.error(t('Could not reach the server'));
-    } finally {
-      setLoading(false);
-    }
-  }, [canManageMembers, t]);
+          if (ires) {
+            if (!ires.ok) {
+              const payload = await ires.json().catch(() => ({}));
+              toast.error(payload.error || t('Failed to load invitations'));
+              return;
+            }
+            const idata = (await ires.json()) as { invitations: Invitation[] };
+            setInvitations(idata.invitations);
+          } else {
+            setInvitations([]);
+          }
+        })
+        .catch((err) => {
+          console.error('[MembersTab] load error:', err);
+          toast.error(t('Could not reach the server'));
+        })
+        .finally(() => {
+          setLoading(false);
+        }),
+    [canManageMembers, t],
+  );
 
   useEffect(() => {
     void loadEverything();

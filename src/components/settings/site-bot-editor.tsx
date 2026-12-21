@@ -195,12 +195,11 @@ export function SiteBotEditor({
 
   // A new bot starts on the first pipeline and its first stage: without a deal
   // the answers would have nowhere to go.
-  useEffect(() => {
-    if (source || pipelineId || resources.pipelines.length === 0) return;
+  if (!source && !pipelineId && resources.pipelines.length > 0) {
     const first = resources.pipelines[0];
     setPipelineId(first.id);
     setStageId(resources.stages.find((st) => st.pipeline_id === first.id)?.id ?? '');
-  }, [source, pipelineId, resources.pipelines, resources.stages]);
+  }
 
   // A new bot offers the connected WhatsApp number right away.
   useEffect(() => {

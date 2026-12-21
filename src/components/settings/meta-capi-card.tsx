@@ -81,17 +81,27 @@ export function MetaCapiCard() {
     setToken('');
   }, []);
 
-  const load = useCallback(async () => {
+  // Callers flag `loading` (and clear `loadFailed`) before reloading.
+  const load = useCallback(
+    () =>
+      apiJson<Payload>('/api/meta-capi/settings')
+        .then((p) => {
+          setLoadFailed(false);
+          apply(p);
+        })
+        .catch(() => {
+          setLoadFailed(true);
+        })
+        .finally(() => {
+          setLoading(false);
+        }),
+    [apply],
+  );
+  const reloadWithSpinner = () => {
     setLoading(true);
     setLoadFailed(false);
-    try {
-      apply(await apiJson<Payload>('/api/meta-capi/settings'));
-    } catch {
-      setLoadFailed(true);
-    } finally {
-      setLoading(false);
-    }
-  }, [apply]);
+    return load();
+  };
 
   useEffect(() => {
     if (canEditSettings) void load();
@@ -152,7 +162,7 @@ export function MetaCapiCard() {
     try {
       await apiJson(`/api/meta-capi/events/${id}/retry`, { method: 'POST' });
       toast.success(t('The event is back in the queue.'));
-      await load();
+      await reloadWithSpinner();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('Could not retry.'));
     } finally {
@@ -177,7 +187,7 @@ export function MetaCapiCard() {
         ) : loadFailed ? (
           <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
             <span className="text-destructive">{t('Could not load the Meta settings.')}</span>
-            <Button variant="outline" size="sm" onClick={() => void load()}>
+            <Button variant="outline" size="sm" onClick={() => void reloadWithSpinner()}>
               <RefreshCw className="size-3.5" />
               {t('Try again')}
             </Button>

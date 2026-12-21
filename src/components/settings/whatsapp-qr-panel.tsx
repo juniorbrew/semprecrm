@@ -113,20 +113,21 @@ export function WhatsAppQrPanel() {
     [t, router.push],
   );
 
-  const fetchStatus = useCallback(async () => {
-    if (inFlightRef.current) return;
+  const fetchStatus = useCallback(() => {
+    if (inFlightRef.current) return Promise.resolve();
     inFlightRef.current = true;
-    try {
-      const res = await fetch('/api/channels/qr/status', { cache: 'no-store' });
-      await applyResponse(res);
-    } catch (err) {
-      console.error('[qr-panel] status fetch failed:', err);
-      setProblem('gateway_unreachable');
-      setProblemMessage(t('Could not reach the server. Check your connection and try again.'));
-    } finally {
-      inFlightRef.current = false;
-      setLoading(false);
-    }
+    return fetch('/api/channels/qr/status', { cache: 'no-store' })
+      .then((res) => applyResponse(res))
+      .then(() => undefined)
+      .catch((err) => {
+        console.error('[qr-panel] status fetch failed:', err);
+        setProblem('gateway_unreachable');
+        setProblemMessage(t('Could not reach the server. Check your connection and try again.'));
+      })
+      .finally(() => {
+        inFlightRef.current = false;
+        setLoading(false);
+      });
   }, [applyResponse, t]);
 
   // Initial load.
