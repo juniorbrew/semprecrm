@@ -221,11 +221,10 @@ function TaskDrawerBody({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Default status for a new task once the list is known.
-  useEffect(() => {
-    if (isEdit || statusId || sorted.length === 0) return;
+  if (!isEdit && !statusId && sorted.length > 0) {
     const def = sorted.find((s) => s.is_default) ?? sorted.find((s) => s.kind === "open") ?? sorted[0];
     setStatusId(def.id);
-  }, [isEdit, statusId, sorted]);
+  }
 
   // Resolve a prefilled contact id (create mode) to its name/phone.
   useEffect(() => {
@@ -246,11 +245,9 @@ function TaskDrawerBody({
 
   // Deals of the linked contact (for the deal select).
   const [deals, setDeals] = useState<TaskDealRef[]>([]);
+  if (!contactId && deals.length > 0) setDeals([]);
   useEffect(() => {
-    if (!contactId) {
-        setDeals([]);
-      return;
-    }
+    if (!contactId) return;
     let cancelled = false;
     (async () => {
       const { data } = await supabase
@@ -953,15 +950,18 @@ function TaskComments({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      const rows = await listTaskComments(supabase, taskId);
-      setComments(rows);
-    } catch (err) {
-      console.error(err);
-      setComments([]);
-    }
-  }, [supabase, taskId]);
+  const load = useCallback(
+    () =>
+      listTaskComments(supabase, taskId)
+        .then((rows) => {
+          setComments(rows);
+        })
+        .catch((err) => {
+          console.error(err);
+          setComments([]);
+        }),
+    [supabase, taskId],
+  );
 
   useEffect(() => {
     void load();

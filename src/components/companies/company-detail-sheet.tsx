@@ -84,30 +84,40 @@ export function CompanyDetailSheet({
   // user already left is dropped.
   const latestId = useRef(companyId);
 
-  const load = useCallback(async () => {
-    if (!companyId) return;
+  // Callers flag `loading` before asking for a (re)load.
+  const load = useCallback(() => {
+    if (!companyId) return Promise.resolve();
     latestId.current = companyId;
-    setLoading(true);
     const db = createClient();
-    try {
-      const [c, links, ds] = await Promise.all([
-        getCompany(db, companyId),
-        listCompanyContacts(db, companyId),
-        listCompanyDeals(db, companyId),
-      ]);
-      if (latestId.current !== companyId) return;
-      setCompany(c);
-      setMissing(!c);
-      setContacts(links);
-      setDeals(ds);
-    } catch (err) {
-      if (latestId.current !== companyId) return;
-      setMissing(true);
-      toast.error(t(companyErrorMessage(err)));
-    } finally {
-      if (latestId.current === companyId) setLoading(false);
-    }
+    return Promise.all([
+      getCompany(db, companyId),
+      listCompanyContacts(db, companyId),
+      listCompanyDeals(db, companyId),
+    ])
+      .then(([c, links, ds]) => {
+        if (latestId.current !== companyId) return;
+        setCompany(c);
+        setMissing(!c);
+        setContacts(links);
+        setDeals(ds);
+      })
+      .catch((err) => {
+        if (latestId.current !== companyId) return;
+        setMissing(true);
+        toast.error(t(companyErrorMessage(err)));
+      })
+      .finally(() => {
+        if (latestId.current === companyId) setLoading(false);
+      });
   }, [companyId, t]);
+
+  // Opening a company (or asking for a reload) starts in the loading state.
+  const loadKey = open && companyId ? `${companyId}|${reloadKey}` : null;
+  const [seededLoadKey, setSeededLoadKey] = useState<string | null>(null);
+  if (seededLoadKey !== loadKey) {
+    setSeededLoadKey(loadKey);
+    if (loadKey) setLoading(true);
+  }
 
   // A different company: drop the previous one first, so the header's
   // Edit / Delete can never act on it while the new one loads.
@@ -133,6 +143,7 @@ export function CompanyDetailSheet({
       await linkContactCompany(createClient(), contactId, companyId);
       toast.success(t('Contact linked'));
       setLinking(false);
+      setLoading(true);
       await load();
       onChanged?.();
     } catch (err) {
@@ -148,6 +159,7 @@ export function CompanyDetailSheet({
     try {
       await unlinkContactCompany(createClient(), contactId, companyId);
       toast.success(t('Contact unlinked'));
+      setLoading(true);
       await load();
       onChanged?.();
     } catch (err) {

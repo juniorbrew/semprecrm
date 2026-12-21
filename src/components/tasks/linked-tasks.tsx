@@ -63,33 +63,32 @@ export function useLinkedTasks({
   const active = enabled && !!(contactId || dealId);
   const { statuses, loading: statusesLoading } = useTaskStatuses({ enabled: active });
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [loading, setLoading] = useState(active);
-  const [error, setError] = useState(false);
+  const [fetching, setFetching] = useState(active);
+  const [fetchFailed, setFetchFailed] = useState(false);
+  // Statuses failed to load: open vs done is unknown, so stop the spinner and say so.
+  const statusesFailed = active && statuses.length === 0 && !statusesLoading;
+  const loading = fetching && !statusesFailed;
+  const error = fetchFailed || statusesFailed;
 
-  const refresh = useCallback(async () => {
-    if (!active) return;
-    if (statuses.length === 0) {
-      // Statuses failed to load: open vs done is unknown, so stop the spinner and say so.
-      if (!statusesLoading) {
-        setError(true);
-        setLoading(false);
-      }
-      return;
-    }
-    try {
-      const db = createClient();
-      const rows = dealId
-        ? await listTasksByDeal(db, dealId, statuses)
-        : await listTasksByContact(db, contactId as string, statuses);
-      setTasks(sortTasks(rows, statuses));
-      setError(false);
-    } catch (err) {
-      console.error("[tasks] linked list:", err);
-      setError(true);
-    } finally {
-      setLoading(false);
-    }
-  }, [active, statuses, statusesLoading, dealId, contactId]);
+  const refresh = useCallback(() => {
+    if (!active || statuses.length === 0) return Promise.resolve();
+    const db = createClient();
+    return (dealId
+      ? listTasksByDeal(db, dealId, statuses)
+      : listTasksByContact(db, contactId as string, statuses)
+    )
+      .then((rows) => {
+        setTasks(sortTasks(rows, statuses));
+        setFetchFailed(false);
+      })
+      .catch((err) => {
+        console.error("[tasks] linked list:", err);
+        setFetchFailed(true);
+      })
+      .finally(() => {
+        setFetching(false);
+      });
+  }, [active, statuses, dealId, contactId]);
 
   useEffect(() => {
     void refresh();

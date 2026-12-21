@@ -70,7 +70,10 @@ export function ContactForm({
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [loadingTags, setLoadingTags] = useState(false);
 
-  useEffect(() => {
+  // Opening the form (or another contact) starts it from that contact's values.
+  const [seeded, setSeeded] = useState<{ open: boolean; contact: typeof contact } | null>(null);
+  if (seeded?.open !== open || seeded?.contact !== contact) {
+    setSeeded({ open, contact });
     if (open) {
       setName(contact?.name ?? '');
       setPhone(contact?.phone ?? '');
@@ -78,9 +81,9 @@ export function ContactForm({
       setCompany(contact?.company ?? '');
       setSelectedTagIds(contactTags.map((ct) => ct.tag_id));
       setDupMatch(null);
-      fetchTags();
+      setLoadingTags(true);
     }
-  }, [open, contact]);
+  }
 
   // Look up an existing contact with this number (new contacts only).
   // Runs on blur so we don't query on every keystroke.
@@ -99,15 +102,20 @@ export function ContactForm({
     );
   }
 
-  async function fetchTags() {
-    setLoadingTags(true);
-    const { data } = await supabase
-      .from('tags')
-      .select('*')
-      .order('name');
-    if (data) setTags(data);
-    setLoadingTags(false);
+  // `loadingTags` is flagged by whoever asks for the tags (see the seed above).
+  function fetchTags() {
+    return Promise.resolve(supabase.from('tags').select('*').order('name'))
+      .then(({ data }) => {
+        if (data) setTags(data);
+      })
+      .finally(() => {
+        setLoadingTags(false);
+      });
   }
+
+  useEffect(() => {
+    if (open) void fetchTags();
+  }, [open, contact]);
 
   function toggleTag(tagId: string) {
     setSelectedTagIds((prev) =>

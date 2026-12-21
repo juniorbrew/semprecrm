@@ -54,15 +54,20 @@ export function ContactCompanies({
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      setLinks(await listContactCompanies(createClient(), contactId));
-    } catch (err) {
-      toast.error(t(companyErrorMessage(err)));
-    } finally {
-      setLoading(false);
-    }
-  }, [contactId, t]);
+  const load = useCallback(
+    () =>
+      listContactCompanies(createClient(), contactId)
+        .then((rows) => {
+          setLinks(rows);
+        })
+        .catch((err) => {
+          toast.error(t(companyErrorMessage(err)));
+        })
+        .finally(() => {
+          setLoading(false);
+        }),
+    [contactId, t],
+  );
 
   useEffect(() => {
     void load();
