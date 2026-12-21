@@ -133,6 +133,14 @@ function MediaImage({
   const [blobSrc, setBlobSrc] = useState<string | null>(null);
   const [error, setError] = useState(false);
   const [blobLoading, setBlobLoading] = useState(true);
+  // A new url drops the old (revoked) blob so a broken image never shows.
+  const [prevUrl, setPrevUrl] = useState(url);
+  if (prevUrl !== url) {
+    setPrevUrl(url);
+    setBlobSrc(null);
+    setError(false);
+    setBlobLoading(true);
+  }
   const onMimeRef = useRef(onMime);
   useEffect(() => {
     onMimeRef.current = onMime;

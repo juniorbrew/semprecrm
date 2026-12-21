@@ -100,6 +100,7 @@ function KbHistoryDialog({
     setPrevItem(item);
     setVersions(null);
     setPreview(null);
+    setFailed(false);
   }
   useEffect(() => {
     if (item) void load(item.id);

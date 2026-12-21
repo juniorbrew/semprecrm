@@ -138,6 +138,8 @@ export default function CompaniesPage() {
   // `?company=<id>` (links from contacts and deals) opens that company.
   const deepLinkId = searchParams.get('company');
   const [appliedDeepLink, setAppliedDeepLink] = useState<string | null>(null);
+  // Forget the applied id once the param goes away, so the same link opens it again.
+  if (!deepLinkId && appliedDeepLink) setAppliedDeepLink(null);
   if (deepLinkId && deepLinkId !== appliedDeepLink) {
     setAppliedDeepLink(deepLinkId);
     setDetailId(deepLinkId);
