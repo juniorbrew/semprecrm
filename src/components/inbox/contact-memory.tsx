@@ -59,9 +59,15 @@ export function ContactMemorySection({
     [contactId],
   );
 
+  // Another contact starts without a half-written draft.
+  const [draftContactId, setDraftContactId] = useState(contactId);
+  if (draftContactId !== contactId) {
+    setDraftContactId(contactId);
+    setDraft(null);
+  }
+
   useEffect(() => {
     let alive = true;
-    setDraft(null);
     void fetch(`/api/contacts/${contactId}/ai/memories`, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : { memories: [] }))
       .then((body: { memories?: ContactMemory[] }) => {

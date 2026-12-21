@@ -137,9 +137,11 @@ export function RegistrationFields({
   const isPj = personType === 'pj';
   const { state: cnpjState, lookup, reset } = useCnpjLookup();
   const valuesRef = useRef(values);
-  valuesRef.current = values;
   const onCompanyRef = useRef(onCompany);
-  onCompanyRef.current = onCompany;
+  useEffect(() => {
+    valuesRef.current = values;
+    onCompanyRef.current = onCompany;
+  });
   // The document the field mounted with (Settings loads a saved CNPJ):
   // never look that one up — it would overwrite hand-edited data.
   const initialTaxIdRef = useRef(normalizeTaxId(values.taxId));

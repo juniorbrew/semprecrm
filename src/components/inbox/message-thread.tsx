@@ -699,6 +699,9 @@ export function MessageThread({
   });
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  // When this thread was opened: messages newer than this arrived live
+  // and get the entrance animation; the page loaded on open does not.
+  const [opened, setOpened] = useState(() => ({ id: conversationId, at: Date.now() }));
   useEffect(() => {
     if (!conversationId) return;
 
@@ -730,6 +733,7 @@ export function MessageThread({
       } else {
         const page = pageFromNewestFirst((data ?? []) as Message[], limit);
         setHasOlder(page.hasMore);
+        if (!isResync) setOpened({ id: conversationId, at: Date.now() });
         onMessagesLoadedRef.current(page.messages);
       }
 
@@ -817,11 +821,9 @@ export function MessageThread({
   // from the channel subscription below so a `resyncToken` bump just
   // refetches the rows without also tearing down and rebuilding the
   // realtime channel.
+  if (!conversationId && reactions.length > 0) setReactions([]);
   useEffect(() => {
-    if (!conversationId) {
-      setReactions([]);
-      return;
-    }
+    if (!conversationId) return;
     const supabase = createClient();
     let cancelled = false;
 
@@ -848,11 +850,9 @@ export function MessageThread({
   // on resyncToken like the other fetches; `contact_notes` isn't in the
   // realtime publication, so teammates' notes land on the next resync.
   const contactId = contact?.id;
+  if (!contactId && notes.length > 0) setNotes([]);
   useEffect(() => {
-    if (!contactId) {
-      setNotes([]);
-      return;
-    }
+    if (!contactId) return;
     const supabase = createClient();
     let cancelled = false;
     const load = async () => {
@@ -952,9 +952,11 @@ export function MessageThread({
 
   // Clear any in-progress reply draft when the active conversation changes —
   // a quote pulled from conversation A shouldn't bleed into conversation B.
-  useEffect(() => {
+  const [replyConversationId, setReplyConversationId] = useState(conversationId);
+  if (replyConversationId !== conversationId) {
+    setReplyConversationId(conversationId);
     setReplyTo(null);
-  }, [conversationId]);
+  }
 
   // Reset the server-side unread_count to 0 whenever an unread count
   // surfaces on the active conversation — covers both (a) opening a
@@ -1376,6 +1378,10 @@ export function MessageThread({
     }
   }, [conversation, classifying, onRefresh, support, t]);
 
+  // Plain values for the callbacks below (the compiler tracks the objects they come from).
+  const currentUserId = user?.id;
+  const profileName = profile?.full_name;
+
   // ---- Internal notes ----------------------------------------------
 
   const handleSendNote = useCallback(
@@ -1393,8 +1399,8 @@ export function MessageThread({
           accountId,
           userId: user.id,
           text,
-          conversationId: conversation?.id ?? null,
-          actorName: profile?.full_name || user.email || undefined,
+          conversationId: conversationId ?? null,
+          actorName: profileName || user.email || undefined,
         });
         setNotes((prev) => [...prev, note]);
         toast.success(statusCopy.noteAdded);
@@ -1403,7 +1409,7 @@ export function MessageThread({
         toast.error(statusCopy.noteFailed);
       }
     },
-    [contact, accountId, user, profile?.full_name, conversation?.id, statusCopy],
+    [contact, accountId, user, profileName, conversationId, statusCopy],
   );
 
   const handleDeleteNote = useCallback(
@@ -1554,7 +1560,7 @@ export function MessageThread({
   // function dependency-free w.r.t. the reaction list.
   const postReaction = useCallback(
     async (messageId: string, emoji: string) => {
-      if (!user?.id || !conversation) {
+      if (!currentUserId || !conversation) {
         console.warn("[reactions] missing user or conversation");
         return;
       }
@@ -1564,7 +1570,7 @@ export function MessageThread({
       }
 
       const convId = conversation.id;
-      const userId = user.id;
+      const userId = currentUserId;
       let snapshot: MessageReaction[] = [];
 
       // Functional updater — captures the freshest reactions list, never a
@@ -1609,7 +1615,7 @@ export function MessageThread({
         setReactions(snapshot);
       }
     },
-    [conversation, user?.id],
+    [conversation, currentUserId],
   );
 
   /**
@@ -1681,10 +1687,10 @@ export function MessageThread({
 
   // "Assumir": the assign dropdown's shortcut for "me".
   const handleClaim = useCallback(async () => {
-    if (!user?.id) return;
-    const outcome = await handleAssignChange(user.id, { expectCurrent: true });
+    if (!currentUserId) return;
+    const outcome = await handleAssignChange(currentUserId, { expectCurrent: true });
     if (outcome === "ok") toast.success(statusCopy.claimedToast);
-  }, [handleAssignChange, user?.id, statusCopy]);
+  }, [handleAssignChange, currentUserId, statusCopy]);
 
   // Keyboard shortcut Shift+A (Assumir): the page already applied the header
   // rules; re-check them here against this thread's state. ("e" is the list's.)
@@ -1793,11 +1799,12 @@ export function MessageThread({
       ),
     );
   }, [conversation, messages, notes, eventRecords, profiles, hasOlder]);
-  const timelineNow = Date.now();
-  // When this thread was opened: messages newer than this arrived live
-  // and get the entrance animation; the page loaded on open does not.
-  const [opened, setOpened] = useState(() => ({ id: conversationId, at: timelineNow }));
-  if (opened.id !== conversationId) setOpened({ id: conversationId, at: timelineNow });
+  // Shared "now" for the system pills' relative ages, refreshed every minute.
+  const [timelineNow, setTimelineNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setTimelineNow(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
 
   // Empty state — same WhatsApp-style doodle background as the active
   // thread below, so swapping between empty/selected doesn't change the

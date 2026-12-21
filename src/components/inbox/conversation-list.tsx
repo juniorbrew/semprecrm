@@ -10,6 +10,7 @@ import { MESSAGING_LABEL, isMetaMessagingChannel } from "@/lib/meta-messaging/ch
 import { useConversationCategories } from "@/hooks/use-conversation-categories";
 import { useSlaPolicies } from "@/hooks/use-sla-policies";
 import { useTeams } from "@/hooks/use-teams";
+import { notifyStorageSnapshot, useStorageSnapshot } from "@/hooks/use-storage-snapshot";
 import { slaCopy, activeSlaTarget, isSlaBreached } from "@/lib/support/sla";
 import { SlaPill, SlaProgressLine } from "./sla-indicator";
 import { groupIntoBands, type InboxBand } from "@/lib/inbox/bands";
@@ -68,7 +69,7 @@ import {
   type InboxView,
 } from "@/lib/inbox/list-query";
 import { buildSearchPattern, normalizeSearch } from "@/lib/inbox/search";
-import { debounceWithMaxWait } from "@/lib/inbox/throttle";
+import { debounceWithMaxWait, type MaxWaitDebounce } from "@/lib/inbox/throttle";
 import {
   INBOX_SHORTCUT_EVENT,
   nextAfterResolve,
@@ -615,14 +616,22 @@ export function ConversationList({
     [persistTriage, liveFilter, tagIds, channelFilter]
   );
 
+  // ?tab= is applied to the state while rendering, then persisted and dropped from the URL.
+  const [appliedUrlTab, setAppliedUrlTab] = useState<InboxTab | null>(null);
+  if (!urlTab) {
+    if (appliedUrlTab) setAppliedUrlTab(null);
+  } else if (ready && appliedUrlTab !== urlTab) {
+    setAppliedUrlTab(urlTab);
+    setTab(urlTab);
+  }
   useEffect(() => {
     if (!ready || !urlTab) return;
-    handleTabChange(urlTab);
+    persistTriage({ tab: urlTab, live: liveFilter, tagIds, channel: channelFilter });
     const params = new URLSearchParams(searchParams.toString());
     params.delete("tab");
     const qs = params.toString();
     router.replace(qs ? `/inbox?${qs}` : "/inbox", { scroll: false });
-  }, [ready, urlTab, handleTabChange, router, searchParams]);
+  }, [ready, urlTab, persistTriage, liveFilter, tagIds, channelFilter, router, searchParams]);
 
   const handleLiveChange = useCallback(
     (next: LiveFilter) => {
@@ -684,12 +693,18 @@ export function ConversationList({
     [persistTriage, tab, liveFilter, tagIds, channelFilter]
   );
 
+  // Tags that no longer exist are dropped from the state (while rendering) and from storage.
+  const [pruneCount, setPruneCount] = useState(0);
+  if (facetsLoaded && validTagIds.length !== tagIds.length) {
+    setTagIds(validTagIds);
+    setPruneCount((n) => n + 1);
+  }
+  const persistedPruneRef = useRef(0);
   useEffect(() => {
-    if (facetsLoaded && validTagIds.length !== tagIds.length) {
-      setTagIds(validTagIds);
-      persistTriage({ tab, live: liveFilter, tagIds: validTagIds, channel: channelFilter });
-    }
-  }, [facetsLoaded, validTagIds, tagIds.length, persistTriage, tab, liveFilter, channelFilter]);
+    if (persistedPruneRef.current === pruneCount) return;
+    persistedPruneRef.current = pruneCount;
+    persistTriage({ tab, live: liveFilter, tagIds, channel: channelFilter });
+  }, [pruneCount, persistTriage, tab, liveFilter, tagIds, channelFilter]);
   // Ticks once a minute so the relative ages in the rows stay honest
   // without a refetch. Rows only render client-side (after the fetch),
   // so the initial Date.now() never reaches SSR markup.
@@ -880,22 +895,25 @@ export function ConversationList({
   // bumps `countsToken`) are debounced with a 2 s max wait, so a busy inbox
   // still refreshes the badges instead of resetting the timer forever.
   const countsSeqRef = useRef(0);
-  const fetchCounts = useCallback(async () => {
-    if (!accountId) return;
+  const fetchCounts = useCallback(() => {
+    if (!accountId) return Promise.resolve();
     const seq = ++countsSeqRef.current;
-    const { data, error } = await createClient().rpc(
-      "inbox_counts",
-      countsArgs(
-        { live: effectiveLive, unread: unreadOnly, radar, tagIds: validTagIds, channel, categoryId: validCategoryId, priority: priorityFilter, teamId: validTeamId, slaBreached },
-        { accountId, prefs: { inbox_sla_minutes: slaMinutes, cooling_hours: coolingHours } },
-      ),
-    );
-    if (seq !== countsSeqRef.current) return;
-    if (error) {
-      console.error("Failed to fetch inbox counts:", error.message);
-      return;
-    }
-    setCounts(parseCounts(Array.isArray(data) ? data[0] : data));
+    return createClient()
+      .rpc(
+        "inbox_counts",
+        countsArgs(
+          { live: effectiveLive, unread: unreadOnly, radar, tagIds: validTagIds, channel, categoryId: validCategoryId, priority: priorityFilter, teamId: validTeamId, slaBreached },
+          { accountId, prefs: { inbox_sla_minutes: slaMinutes, cooling_hours: coolingHours } },
+        ),
+      )
+      .then(({ data, error }) => {
+        if (seq !== countsSeqRef.current) return;
+        if (error) {
+          console.error("Failed to fetch inbox counts:", error.message);
+          return;
+        }
+        setCounts(parseCounts(Array.isArray(data) ? data[0] : data));
+      });
   }, [accountId, effectiveLive, unreadOnly, radar, validTagIds, channel, validCategoryId, priorityFilter, validTeamId, slaBreached, slaMinutes, coolingHours]);
   const fetchCountsRef = useRef(fetchCounts);
   useEffect(() => {
@@ -905,10 +923,15 @@ export function ConversationList({
     if (!ready || !facetsSettled) return;
     void fetchCounts();
   }, [ready, facetsSettled, fetchCounts, resyncToken]);
-  const countsDebounce = useMemo(
-    () => debounceWithMaxWait(() => void fetchCountsRef.current(), 300, 2000),
-    [],
-  );
+  const countsDebounceRef = useRef<MaxWaitDebounce | null>(null);
+  useEffect(() => {
+    const debounce = debounceWithMaxWait(() => void fetchCountsRef.current(), 300, 2000);
+    countsDebounceRef.current = debounce;
+    return () => {
+      debounce.cancel();
+      countsDebounceRef.current = null;
+    };
+  }, []);
   // Sidebar inbox shortcuts mirror this tab / Radar / counts (no own query).
   useEffect(() => {
     publishInboxNav({ tab, radar, counts: counts === EMPTY_COUNTS ? null : counts });
@@ -918,9 +941,8 @@ export function ConversationList({
   useEffect(() => {
     if (lastCountsTokenRef.current === countsToken) return;
     lastCountsTokenRef.current = countsToken;
-    countsDebounce.call();
-  }, [countsToken, countsDebounce]);
-  useEffect(() => () => countsDebounce.cancel(), [countsDebounce]);
+    countsDebounceRef.current?.call();
+  }, [countsToken]);
 
   // Label chips on rows: one batched contact_tags fetch for every contact
   // in the list. Keyed on the sorted id set so realtime preview / unread
@@ -1197,17 +1219,19 @@ export function ConversationList({
   }).canWrite;
 
   // Density (compact hides the meta line), per user on this device.
-  const [density, setDensity] = useState<ListDensity>("comfortable");
-  useEffect(() => {
-    if (userId) setDensity(readDensity(userId));
-  }, [userId]);
+  const storedDensity = useStorageSnapshot<ListDensity>(
+    () => (userId ? readDensity(userId) : "comfortable"),
+    "comfortable",
+  );
+  // A choice made here wins even when storage is blocked.
+  const [densityOverride, setDensityOverride] = useState<{ userId: string | null | undefined; value: ListDensity } | null>(null);
+  const density = densityOverride && densityOverride.userId === userId ? densityOverride.value : storedDensity;
   const toggleDensity = useCallback(() => {
-    setDensity((d) => {
-      const next: ListDensity = d === "compact" ? "comfortable" : "compact";
-      if (userId) writeDensity(userId, next);
-      return next;
-    });
-  }, [userId]);
+    const next: ListDensity = density === "compact" ? "comfortable" : "compact";
+    setDensityOverride({ userId, value: next });
+    if (userId) writeDensity(userId, next);
+    notifyStorageSnapshot();
+  }, [userId, density]);
 
   // Shortcuts dispatched by useInboxShortcuts (lib/inbox/shortcuts).
   const shortcutState = {

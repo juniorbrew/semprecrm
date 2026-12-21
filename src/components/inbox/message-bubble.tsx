@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import type { Conversation, Message, MessageReaction } from "@/types";
 import {
@@ -128,43 +128,43 @@ function MediaImage({
   /** Reports the fetched file's MIME type (proxied media has no extension). */
   onMime?: (mime: string) => void;
 }) {
-  const [src, setSrc] = useState<string | null>(null);
+  // Proxy URLs need an authenticated fetch to create a blob URL; any other URL is used as is.
+  const proxied = url.startsWith("/api/whatsapp/media/");
+  const [blobSrc, setBlobSrc] = useState<string | null>(null);
   const [error, setError] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [blobLoading, setBlobLoading] = useState(true);
+  const onMimeRef = useRef(onMime);
+  useEffect(() => {
+    onMimeRef.current = onMime;
+  });
 
-  const loadImage = useCallback(async () => {
-    if (!url) return;
-
-    // Proxy URLs need auth fetch to create blob URL
-    if (url.startsWith("/api/whatsapp/media/")) {
+  useEffect(() => {
+    if (!url || !proxied) return;
+    let cancelled = false;
+    let blobUrl: string | null = null;
+    (async () => {
       try {
         const res = await fetch(url);
         if (!res.ok) throw new Error("Failed to load media");
         const blob = await res.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        setSrc(blobUrl);
-        if (blob.type) onMime?.(blob.type);
+        if (cancelled) return;
+        blobUrl = URL.createObjectURL(blob);
+        setBlobSrc(blobUrl);
+        if (blob.type) onMimeRef.current?.(blob.type);
       } catch {
-        setError(true);
+        if (!cancelled) setError(true);
       } finally {
-        setLoading(false);
+        if (!cancelled) setBlobLoading(false);
       }
-    } else {
-      setSrc(url);
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url]);
-
-  useEffect(() => {
-    loadImage();
+    })();
     return () => {
-      if (src?.startsWith("blob:")) {
-        URL.revokeObjectURL(src);
-      }
+      cancelled = true;
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadImage]);
+  }, [url, proxied]);
+
+  const src = proxied ? blobSrc : url;
+  const loading = url ? proxied && blobLoading : true;
 
   if (error) {
     return (

@@ -83,12 +83,16 @@ export function PanelActivity({
   const copy = COPY[language] ?? COPY["pt-BR"];
   const [feed, setFeed] = useState<Feed | null>(null);
   const [paging, setPaging] = useState(false);
+  // Reference for the relative ages; refreshed whenever the feed is.
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     let cancelled = false;
     fetchContactActivity(createClient(), contactId)
       .then((rows) => {
-        if (!cancelled) setFeed({ contactId, rows, hasMore: hasMorePages(rows), error: false });
+        if (cancelled) return;
+        setFeed({ contactId, rows, hasMore: hasMorePages(rows), error: false });
+        setNow(Date.now());
       })
       .catch((err) => {
         console.error("Failed to load contact activity:", err);
@@ -116,14 +120,13 @@ export function PanelActivity({
         hasMore: hasMorePages(rows),
         error: false,
       });
+      setNow(Date.now());
     } catch (err) {
       console.error("Failed to load more activity:", err);
     } finally {
       setPaging(false);
     }
   }, [current, paging, contactId]);
-
-  const now = Date.now();
 
   return (
     <div>

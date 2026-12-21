@@ -30,6 +30,7 @@ import {
   type WhatsAppBanner,
 } from "@/lib/whatsapp/connection-banner";
 import { useContactPanelOpen } from "@/hooks/use-contact-panel-open";
+import { notifyStorageSnapshot, useStorageSnapshot } from "@/hooks/use-storage-snapshot";
 import '@/lib/i18n-chunks/d-inbox';
 
 export default function InboxPage() {
@@ -75,11 +76,14 @@ export default function InboxPage() {
   // Keyboard shortcuts (lib/inbox/shortcuts). Shift+A / "e" follow the thread
   // header's own rules: same role check, and Resolver only while not resolved.
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [shortcutsOn, setShortcutsOn] = useState(true);
-  useEffect(() => setShortcutsOn(readShortcutsEnabled()), []);
+  const storedShortcutsOn = useStorageSnapshot(() => readShortcutsEnabled(), true);
+  // A choice made here wins even when storage is blocked.
+  const [shortcutsOverride, setShortcutsOverride] = useState<boolean | null>(null);
+  const shortcutsOn = shortcutsOverride ?? storedShortcutsOn;
   const handleShortcutsOn = useCallback((on: boolean) => {
-    setShortcutsOn(on);
+    setShortcutsOverride(on);
     writeShortcutsEnabled(on);
+    notifyStorageSnapshot();
   }, []);
   const headerActions = activeConversation
     ? conversationHeaderActions({

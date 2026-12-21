@@ -153,7 +153,9 @@ export function AddressFields({
   const numberRef = useRef<HTMLInputElement>(null);
   // Latest address for the async fill, without re-creating the effect.
   const addressRef = useRef(address);
-  addressRef.current = address;
+  useEffect(() => {
+    addressRef.current = address;
+  });
   // The CEP the field mounted with (Settings loads a saved address) is
   // never looked up — it would overwrite hand-edited street/city.
   const initialCepRef = useRef(normalizeCep(address.cep));
@@ -169,8 +171,9 @@ export function AddressFields({
 
   // An update that changes the CEP *and* the street/city in one go came
   // from outside (CNPJ lookup, reset) — treat it as already filled.
-  const prev = prevAddressRef.current;
-  if (prev !== address) {
+  useEffect(() => {
+    const prev = prevAddressRef.current;
+    if (prev === address) return;
     const cepChanged = normalizeCep(prev.cep) !== cepDigits;
     const bodyChanged =
       prev.street !== address.street ||
@@ -179,12 +182,14 @@ export function AddressFields({
       prev.state !== address.state;
     if (cepChanged && bodyChanged) filledFromCepRef.current = cepDigits;
     prevAddressRef.current = address;
-  }
+  }, [address, cepDigits]);
+
+  // A full CEP is no longer "incomplete".
+  if (incomplete && cepDigits.length === CEP_LENGTH) setIncomplete(false);
 
   // Fire the lookup once per complete, plausible CEP; anything shorter
   // resets so a stale "found" never lingers under a half-typed value.
   useEffect(() => {
-    if (cepDigits.length === CEP_LENGTH) setIncomplete(false);
     if (cepDigits.length !== CEP_LENGTH || !isValidCep(cepDigits) || cepDigits === initialCepRef.current) {
       reset();
       return;
