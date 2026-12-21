@@ -196,9 +196,15 @@ export function ChatMessageBubble({
   const canSchedule = modules.calendar && !message.deleted_at;
   const [scheduleOpen, setScheduleOpen] = useState(false);
 
+  // Starting an edit (or the text changing under it) loads the current text into the editor.
+  const editSeed = editing ? message.body : null;
+  const [seededEdit, setSeededEdit] = useState<string | null>(null);
+  if (seededEdit !== editSeed) {
+    setSeededEdit(editSeed);
+    if (editing) setDraft(message.body);
+  }
   useEffect(() => {
     if (editing) {
-      setDraft(message.body);
       const el = editRef.current;
       if (el) {
         el.focus();

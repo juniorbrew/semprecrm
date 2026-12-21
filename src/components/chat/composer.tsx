@@ -113,12 +113,24 @@ export function ChatComposer({ threadId, disabled = false, onSend, onTyping }: C
   }, []);
 
   // A fresh thread starts with an empty, focused composer.
-  useEffect(() => {
+  const [shownThreadId, setShownThreadId] = useState(threadId);
+  if (shownThreadId !== threadId) {
+    setShownThreadId(threadId);
     setValue("");
-    clearPending();
+    setPending(null);
+  }
+  useEffect(() => {
     const el = textareaRef.current;
     if (el && window.matchMedia("(min-width: 1024px)").matches) el.focus();
-  }, [threadId, clearPending]);
+  }, [threadId]);
+
+  // A preview URL is released as soon as it is replaced or cleared.
+  const previewUrl = pending?.previewUrl;
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
 
   // Revoke the preview URL on unmount.
   useEffect(() => {

@@ -205,11 +205,13 @@ function EventDrawerBody({ event, defaults, members, offerTaskDue, onClose, onCr
   const [manageOpen, setManageOpen] = useState(false);
 
   // ---- form state -------------------------------------------------
+  const defaultsStart = defaults?.starts_at;
+  const defaultsEnd = defaults?.ends_at;
   const seed = useMemo(() => {
     if (event) return { starts_at: event.starts_at, ends_at: event.ends_at };
-    if (defaults?.starts_at && defaults?.ends_at) return { starts_at: defaults.starts_at, ends_at: defaults.ends_at };
+    if (defaultsStart && defaultsEnd) return { starts_at: defaultsStart, ends_at: defaultsEnd };
     return defaultSlot();
-  }, [event, defaults?.starts_at, defaults?.ends_at]);
+  }, [event, defaultsStart, defaultsEnd]);
 
   const [title, setTitle] = useState(event?.title ?? defaults?.title ?? "");
   const [description, setDescription] = useState(event?.description ?? defaults?.description ?? "");
@@ -284,12 +286,12 @@ function EventDrawerBody({ event, defaults, members, offerTaskDue, onClose, onCr
   }, [task, taskId, supabase]);
 
   // The contact's conversations and deals feed the two selects.
+  if (!contactId && (conversations.length > 0 || deals.length > 0)) {
+    setConversations([]);
+    setDeals([]);
+  }
   useEffect(() => {
-    if (!contactId) {
-      setConversations([]);
-      setDeals([]);
-      return;
-    }
+    if (!contactId) return;
     let cancelled = false;
     (async () => {
       const [c, d] = await Promise.all([
@@ -356,11 +358,10 @@ function EventDrawerBody({ event, defaults, members, offerTaskDue, onClose, onCr
 
   // ---- conflicts (owner's other events overlapping the range) -------
   const [conflicts, setConflicts] = useState<CalendarEvent[]>([]);
+  const checkConflicts = !!range && !rangeInvalid && !allDay && !!owner;
+  if (!checkConflicts && conflicts.length > 0) setConflicts([]);
   useEffect(() => {
-    if (!range || rangeInvalid || allDay || !owner) {
-      setConflicts([]);
-      return;
-    }
+    if (!range || rangeInvalid || allDay || !owner) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {

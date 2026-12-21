@@ -181,13 +181,18 @@ export function ThreadPanel({
   }, [supabase, threadId]);
 
   // ---- first page ----------------------------------------------------
-  useEffect(() => {
-    let cancelled = false;
+  // Another thread starts empty and loading; the effect below fetches it.
+  const [shownThreadId, setShownThreadId] = useState(threadId);
+  if (shownThreadId !== threadId) {
+    setShownThreadId(threadId);
     setMessages([]);
     setReceipts([]);
     setReactions([]);
     setLoading(true);
     setHasMore(false);
+  }
+  useEffect(() => {
+    let cancelled = false;
     cursorRef.current = null;
     followTailRef.current = true;
     (async () => {

@@ -43,27 +43,36 @@ export function CommissionsBoard() {
   const LINES_LIMIT = 500; // same as the database function
 
   // The first load has no period: the server answers with the current month in the account time zone.
-  const load = useCallback(async (f?: string, tt?: string) => {
+  const fetchPeriod = useCallback(
+    (f?: string, tt?: string) => {
+      const qs = f && tt ? `?from=${f}&to=${tt}` : "";
+      return agendaFetch<Answer>(`/api/agenda/comissoes${qs}`)
+        .then((res) => {
+          setData(res);
+          setFrom(res.from);
+          setTo(res.to);
+        })
+        .catch((err) => {
+          setFailed(true);
+          toast.error(err instanceof Error ? err.message : t("Could not load. Try again."));
+        })
+        .finally(() => {
+          setLoading(false);
+        });
+    },
+    [t],
+  );
+  // Asking for a period shows the loading state first (the first load starts in it).
+  const load = (f?: string, tt?: string) => {
     setLoading(true);
     setFailed(false);
     setOpenId(null);
-    try {
-      const qs = f && tt ? `?from=${f}&to=${tt}` : "";
-      const res = await agendaFetch<Answer>(`/api/agenda/comissoes${qs}`);
-      setData(res);
-      setFrom(res.from);
-      setTo(res.to);
-    } catch (err) {
-      setFailed(true);
-      toast.error(err instanceof Error ? err.message : t("Could not load. Try again."));
-    } finally {
-      setLoading(false);
-    }
-  }, [t]);
+    return fetchPeriod(f, tt);
+  };
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void fetchPeriod();
+  }, [fetchPeriod]);
 
   async function toggle(row: CommissionRow) {
     if (!row.resource_id) return;
