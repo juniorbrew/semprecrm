@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useStoredValue } from '@/hooks/use-stored-value';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
@@ -81,32 +82,32 @@ export default function AutomationsPage() {
 
   // Row density, per user on this device. Read after mount (localStorage
   // in the initializer would be a hydration mismatch), like the contacts list.
-  const [density, setDensity] = useState<AutomationsDensity>('comfortable');
-  useEffect(() => {
-    if (userId) setDensity(readAutomationsDensity(userId));
-  }, [userId]);
-  const toggleDensity = useCallback(() => {
-    setDensity((d) => {
-      const next: AutomationsDensity = d === 'compact' ? 'comfortable' : 'compact';
+  const [density, setDensity] = useStoredValue<AutomationsDensity>(
+    userId,
+    () => (userId ? readAutomationsDensity(userId) : 'comfortable'),
+    (next) => {
       if (userId) writeAutomationsDensity(userId, next);
-      return next;
-    });
-  }, [userId]);
+    },
+    'comfortable',
+  );
+  const toggleDensity = () => setDensity(density === 'compact' ? 'comfortable' : 'compact');
 
-  async function load() {
-    try {
-      const supabase = createClient();
-      const { data, error: fetchErr } = await supabase
+  function load() {
+    return Promise.resolve(
+      createClient()
         .from('automations')
         .select('*')
-        .order('created_at', { ascending: false });
-      if (fetchErr) throw fetchErr;
-      setAutomations((data ?? []) as Automation[]);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : t('Failed to load automations')
-      );
-    }
+        .order('created_at', { ascending: false }),
+    )
+      .then(({ data, error: fetchErr }) => {
+        if (fetchErr) throw fetchErr;
+        setAutomations((data ?? []) as Automation[]);
+      })
+      .catch((err) => {
+        setError(
+          err instanceof Error ? err.message : t('Failed to load automations')
+        );
+      });
   }
 
   useEffect(() => {

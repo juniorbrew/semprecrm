@@ -43,14 +43,18 @@ export default function AiAgentPage() {
   // Remounts the form after a save so its draft starts from the saved agent.
   const [formKey, setFormKey] = useState(0);
 
-  const load = useCallback(async () => {
-    try {
-      setData(await agentsApi<DetailResponse>(`/api/ai/agents/${id}`));
-      setLoadError(null);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : "Could not load the AI agents");
-    }
-  }, [id]);
+  const load = useCallback(
+    () =>
+      agentsApi<DetailResponse>(`/api/ai/agents/${id}`)
+        .then((res) => {
+          setData(res);
+          setLoadError(null);
+        })
+        .catch((err) => {
+          setLoadError(err instanceof Error ? err.message : "Could not load the AI agents");
+        }),
+    [id],
+  );
 
   useEffect(() => {
     if (!id) return;

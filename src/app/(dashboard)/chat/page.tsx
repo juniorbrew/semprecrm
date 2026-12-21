@@ -71,7 +71,7 @@ export default function ChatPage() {
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [unread, setUnread] = useState<Map<string, number>>(() => new Map());
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState<Selection | null>(null);
+  const [pickedSel, setSelected] = useState<Selection | null>(null);
   const [opening, setOpening] = useState(false);
   const [newGroupOpen, setNewGroupOpen] = useState(false);
 
@@ -83,23 +83,23 @@ export default function ChatPage() {
   }, []);
 
   // ---- data ----------------------------------------------------------
-  const loadLists = useCallback(async () => {
-    if (!accountId || !userId) return;
-    try {
-      const [m, th, un] = await Promise.all([
-        listChatMembers(supabase, accountId),
-        listMyThreads(supabase),
-        loadUnreadByThread(supabase),
-      ]);
-      setMembers(m);
-      setThreads(th);
-      setUnread(un);
-    } catch (err) {
-      console.error(err);
-      toast.error(t("Failed to load the chat"));
-    } finally {
-      setLoading(false);
-    }
+  const loadLists = useCallback(() => {
+    if (!accountId || !userId) return Promise.resolve();
+    return Promise.all([
+      listChatMembers(supabase, accountId),
+      listMyThreads(supabase),
+      loadUnreadByThread(supabase),
+    ])
+      .then(([m, th, un]) => {
+        setMembers(m);
+        setThreads(th);
+        setUnread(un);
+      })
+      .catch((err) => {
+        console.error(err);
+        toast.error(t("Failed to load the chat"));
+      })
+      .finally(() => setLoading(false));
   }, [supabase, accountId, userId, t]);
 
   useEffect(() => {
@@ -141,20 +141,19 @@ export default function ChatPage() {
   // ---- selection -----------------------------------------------------
   // `?t=<thread>` (push deep link) selects that thread once the lists are in.
   const deepLinkThreadId = searchParams.get("t");
-  const deepLinkHandledRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!deepLinkThreadId || !userId || loading) return;
-    if (deepLinkHandledRef.current === deepLinkThreadId) return;
+  const [deepLinkHandled, setDeepLinkHandled] = useState<string | null>(null);
+  if (deepLinkThreadId && userId && !loading && deepLinkHandled !== deepLinkThreadId) {
     const thread = threads.find((th) => th.id === deepLinkThreadId);
-    if (!thread) return;
-    deepLinkHandledRef.current = deepLinkThreadId;
-    if (thread.kind === "group") {
-      setSelected({ kind: "group", threadId: thread.id });
-    } else {
-      const other = otherMemberId(thread, userId);
-      if (other) setSelected({ kind: "person", userId: other });
+    if (thread) {
+      setDeepLinkHandled(deepLinkThreadId);
+      if (thread.kind === "group") {
+        setSelected({ kind: "group", threadId: thread.id });
+      } else {
+        const other = otherMemberId(thread, userId);
+        if (other) setSelected({ kind: "person", userId: other });
+      }
     }
-  }, [deepLinkThreadId, threads, userId, loading]);
+  }
 
   const selectRow = useCallback(
     async (row: ChatListRow) => {
@@ -207,20 +206,20 @@ export default function ChatPage() {
     router.replace("/chat");
   }, [router]);
 
+  // A group I left / was removed from disappears from the list — deselect.
+  const groupGone =
+    pickedSel?.kind === "group" && !loading && !threads.some((th) => th.id === pickedSel.threadId);
+  const selected = groupGone ? null : pickedSel;
+  useEffect(() => {
+    if (groupGone) router.replace("/chat");
+  }, [groupGone, router]);
+
   // The selected row / thread, resolved from the current lists.
   const selectedKey = selectionKey(selected);
   const selectedRow = selectedKey ? rows.find((r) => r.key === selectedKey) ?? null : null;
   const activeThread: ChatThread | null =
     selectedRow?.kind === "group" ? selectedRow.row.thread : selectedRow?.kind === "person" ? selectedRow.row.thread : null;
   const activeOther = selectedRow?.kind === "person" ? selectedRow.row.member : null;
-
-  // A group I left / was removed from disappears from the list — deselect.
-  useEffect(() => {
-    if (selected?.kind === "group" && !loading && !threads.some((th) => th.id === selected.threadId)) {
-      setSelected(null);
-      router.replace("/chat");
-    }
-  }, [selected, threads, loading, router]);
 
   const showThreadOnMobile = selected !== null;
 

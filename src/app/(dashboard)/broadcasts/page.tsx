@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useStoredValue } from '@/hooks/use-stored-value';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Broadcast } from '@/types';
@@ -60,37 +61,35 @@ export default function BroadcastsPage() {
   const [query, setQuery] = useState('');
 
   // Row density, per user on this device (read after mount: no hydration mismatch).
-  const [density, setDensity] = useState<BroadcastsDensity>('comfortable');
-  useEffect(() => {
-    if (userId) setDensity(readBroadcastsDensity(userId));
-  }, [userId]);
-  const toggleDensity = useCallback(() => {
-    setDensity((d) => {
-      const next: BroadcastsDensity = d === 'compact' ? 'comfortable' : 'compact';
+  const [density, setDensity] = useStoredValue<BroadcastsDensity>(
+    userId,
+    () => (userId ? readBroadcastsDensity(userId) : 'comfortable'),
+    (next) => {
       if (userId) writeBroadcastsDensity(userId, next);
-      return next;
-    });
-  }, [userId]);
+    },
+    'comfortable',
+  );
+  const toggleDensity = () => setDensity(density === 'compact' ? 'comfortable' : 'compact');
 
   // Used to kick off polling only while something is actively sending.
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  async function fetchBroadcasts() {
-    try {
-      const supabase = createClient();
-      const { data, error: fetchError } = await supabase
+  function fetchBroadcasts() {
+    return Promise.resolve(
+      createClient()
         .from('broadcasts')
         .select('*')
-        .order('created_at', { ascending: false });
-
-      if (fetchError) throw fetchError;
-      setBroadcasts(data ?? []);
-    } catch (err) {
-      // English key — translated where it is rendered.
-      setError(err instanceof Error ? err.message : 'Failed to load broadcasts');
-    } finally {
-      setLoading(false);
-    }
+        .order('created_at', { ascending: false }),
+    )
+      .then(({ data, error: fetchError }) => {
+        if (fetchError) throw fetchError;
+        setBroadcasts(data ?? []);
+      })
+      .catch((err) => {
+        // English key — translated where it is rendered.
+        setError(err instanceof Error ? err.message : 'Failed to load broadcasts');
+      })
+      .finally(() => setLoading(false));
   }
 
   useEffect(() => {

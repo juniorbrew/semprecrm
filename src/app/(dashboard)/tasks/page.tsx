@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { CheckSquare, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
+import { useStoredValue } from "@/hooks/use-stored-value";
 import { useCan } from "@/hooks/use-can";
 import { useLanguage } from "@/hooks/use-language";
 import { PageHero } from "@/components/layout/page-hero";
@@ -76,37 +77,34 @@ export default function TasksPage() {
     const raw = searchParams.get("filter");
     return { scope: isScope(raw) ? raw : "all" };
   });
-  const [view, setView] = useState<TaskView>("list");
-
-  // Persisted view preference — read after mount so SSR and the first
-  // client render agree.
-  useEffect(() => {
-    setView(readStoredView());
-  }, []);
-  const changeView = (next: TaskView) => {
-    setView(next);
-    try {
-      localStorage.setItem(VIEW_STORAGE_KEY, next);
-    } catch {}
-  };
+  // Persisted view preference — the server/first render says "list", the
+  // stored value follows right after hydration.
+  const [view, changeView] = useStoredValue<TaskView>(
+    null,
+    readStoredView,
+    (next) => {
+      try {
+        localStorage.setItem(VIEW_STORAGE_KEY, next);
+      } catch {}
+    },
+    "list",
+  );
 
   // Drawer: only the id is stored so it always renders the live row.
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
   const [drawerDefaults, setDrawerDefaults] = useState<Partial<TaskInput> | undefined>();
 
-  const load = useCallback(async () => {
-    if (!accountId) return;
-    try {
-      const rows = await listTasks(supabase, { accountId });
-      setTasks(rows);
-    } catch (err) {
-      console.error(err);
-      toast.error(t("Failed to load tasks"));
-    } finally {
-      setLoading(false);
-    }
-  }, [supabase, accountId, t]);
+  const load = useCallback(() => {
+    if (!accountId) return Promise.resolve();
+    return listTasks(supabase, { accountId })
+      .then((rows) => setTasks(rows))
+      .catch((err) => {
+        console.error(err);
+        toast.error(t("Failed to load tasks"));
+      })
+      .finally(() => setLoading(false));
+  }, [supabase, accountId, t, setTasks]);
 
   useEffect(() => {
     void load();
@@ -140,7 +138,7 @@ export default function TasksPage() {
       next[i] = { ...prev[i], ...task, contact: task.contact ?? prev[i].contact, deal: task.deal ?? prev[i].deal };
       return next;
     });
-  }, []);
+  }, [setTasks]);
 
   async function handleToggleDone(task: Task, done: boolean) {
     try {
@@ -184,24 +182,22 @@ export default function TasksPage() {
   // list has loaded; `?task=new` (command palette) opens a blank one for
   // writers. Applied a single time so closing the drawer sticks.
   const deepLinkTaskId = searchParams.get("task");
-  const deepLinkAppliedRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!deepLinkTaskId || loading) return;
-    if (deepLinkAppliedRef.current === deepLinkTaskId) return;
+  const [deepLinkApplied, setDeepLinkApplied] = useState<string | null>(null);
+  if (deepLinkTaskId && !loading && deepLinkApplied !== deepLinkTaskId) {
     if (deepLinkTaskId === "new") {
-      if (!canWrite) return;
-      deepLinkAppliedRef.current = deepLinkTaskId;
-      setDrawerTaskId(null);
+      if (canWrite) {
+        setDeepLinkApplied(deepLinkTaskId);
+        setDrawerTaskId(null);
+        setDrawerDefaults(undefined);
+        setDrawerOpen(true);
+      }
+    } else if (tasks.some((x) => x.id === deepLinkTaskId)) {
+      setDeepLinkApplied(deepLinkTaskId);
+      setDrawerTaskId(deepLinkTaskId);
       setDrawerDefaults(undefined);
       setDrawerOpen(true);
-      return;
     }
-    if (!tasks.some((x) => x.id === deepLinkTaskId)) return;
-    deepLinkAppliedRef.current = deepLinkTaskId;
-    setDrawerTaskId(deepLinkTaskId);
-    setDrawerDefaults(undefined);
-    setDrawerOpen(true);
-  }, [deepLinkTaskId, loading, tasks, canWrite]);
+  }
 
   function openCreate(statusId?: string) {
     setDrawerTaskId(null);

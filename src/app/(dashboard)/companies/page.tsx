@@ -1,5 +1,6 @@
 'use client';
 
+import { useStoredValue } from '@/hooks/use-stored-value';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { ChevronLeft, ChevronRight, Loader2, Plus, Rows4, Search, Trash2, Building2 } from 'lucide-react';
@@ -65,17 +66,15 @@ export default function CompaniesPage() {
 
   // Row density, per user on this device. Read after mount (localStorage
   // in the initializer would be a hydration mismatch).
-  const [density, setDensity] = useState<CompaniesDensity>('comfortable');
-  useEffect(() => {
-    if (userId) setDensity(readCompaniesDensity(userId));
-  }, [userId]);
-  const toggleDensity = useCallback(() => {
-    setDensity((d) => {
-      const next: CompaniesDensity = d === 'compact' ? 'comfortable' : 'compact';
+  const [density, setDensity] = useStoredValue<CompaniesDensity>(
+    userId,
+    () => (userId ? readCompaniesDensity(userId) : 'comfortable'),
+    (next) => {
       if (userId) writeCompaniesDensity(userId, next);
-      return next;
-    });
-  }, [userId]);
+    },
+    'comfortable',
+  );
+  const toggleDensity = () => setDensity(density === 'compact' ? 'comfortable' : 'compact');
 
   const [rows, setRows] = useState<CompanyListItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -101,33 +100,49 @@ export default function CompaniesPage() {
     return () => clearTimeout(timer);
   }, [search]);
 
-  const fetchRows = useCallback(async () => {
+  const fetchRows = useCallback(
+    () =>
+      listCompanies(createClient(), { search: debounced, page, pageSize: PAGE_SIZE })
+        .then((out) => {
+          setRows(out.rows);
+          setTotal(out.total);
+        })
+        .catch((err) => {
+          toast.error(t(companyErrorMessage(err)));
+        })
+        .finally(() => setLoading(false)),
+    [debounced, page, t],
+  );
+
+  // The visible rows are about to change — show the spinner and drop a
+  // selection that referred to the old page so the bulk bar never acts on
+  // hidden rows.
+  const [prevQuery, setPrevQuery] = useState({ debounced, page });
+  if (prevQuery.debounced !== debounced || prevQuery.page !== page) {
+    setPrevQuery({ debounced, page });
     setLoading(true);
-    // The visible rows are about to change — drop a selection that
-    // referred to the old page so the bulk bar never acts on hidden rows.
     setSelected(new Set());
-    try {
-      const out = await listCompanies(createClient(), { search: debounced, page, pageSize: PAGE_SIZE });
-      setRows(out.rows);
-      setTotal(out.total);
-    } catch (err) {
-      toast.error(t(companyErrorMessage(err)));
-    } finally {
-      setLoading(false);
-    }
-  }, [debounced, page, t]);
+  }
 
   useEffect(() => {
     void fetchRows();
   }, [fetchRows]);
 
+  // Refetch after a change made here (same pre-state as a new query).
+  function reloadRows() {
+    setLoading(true);
+    setSelected(new Set());
+    return fetchRows();
+  }
+
   // `?company=<id>` (links from contacts and deals) opens that company.
   const deepLinkId = searchParams.get('company');
-  useEffect(() => {
-    if (!deepLinkId) return;
+  const [appliedDeepLink, setAppliedDeepLink] = useState<string | null>(null);
+  if (deepLinkId && deepLinkId !== appliedDeepLink) {
+    setAppliedDeepLink(deepLinkId);
     setDetailId(deepLinkId);
     setDetailOpen(true);
-  }, [deepLinkId]);
+  }
 
   function openCreate() {
     setEditing(null);
@@ -166,7 +181,7 @@ export default function CompaniesPage() {
       await removeCompany(deleteTarget);
       toast.success(t('Company deleted'));
       setDeleteTarget(null);
-      void fetchRows();
+      void reloadRows();
     } catch (err) {
       toast.error(t(companyErrorMessage(err)));
     } finally {
@@ -191,7 +206,7 @@ export default function CompaniesPage() {
     if (done > 0) toast.success(copy.bulkDone(done));
     setDeleting(false);
     setBulkDeleteOpen(false);
-    void fetchRows();
+    void reloadRows();
   }
 
   const allOnPageSelected = rows.length > 0 && rows.every((r) => selected.has(r.id));
@@ -399,7 +414,7 @@ export default function CompaniesPage() {
         onOpenChange={setFormOpen}
         company={editing}
         onSaved={(saved) => {
-          void fetchRows();
+          void reloadRows();
           setDetailReload((n) => n + 1);
           if (!editing) openDetail(saved.id);
         }}
@@ -413,7 +428,7 @@ export default function CompaniesPage() {
         reloadKey={detailReload}
         onEdit={openEdit}
         onDelete={(c) => setDeleteTarget(c)}
-        onChanged={() => void fetchRows()}
+        onChanged={() => void reloadRows()}
       />
 
       <Dialog open={!!deleteTarget} onOpenChange={(open) => (!open ? setDeleteTarget(null) : undefined)}>

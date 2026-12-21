@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useStoredValue } from "@/hooks/use-stored-value";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -79,17 +80,15 @@ export default function FlowsPage() {
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
 
   // Row density, per user on this device (read after mount: no hydration mismatch).
-  const [density, setDensity] = useState<FlowsDensity>("comfortable");
-  useEffect(() => {
-    if (userId) setDensity(readFlowsDensity(userId));
-  }, [userId]);
-  const toggleDensity = useCallback(() => {
-    setDensity((d) => {
-      const next: FlowsDensity = d === "compact" ? "comfortable" : "compact";
+  const [density, setDensity] = useStoredValue<FlowsDensity>(
+    userId,
+    () => (userId ? readFlowsDensity(userId) : "comfortable"),
+    (next) => {
       if (userId) writeFlowsDensity(userId, next);
-      return next;
-    });
-  }, [userId]);
+    },
+    "comfortable",
+  );
+  const toggleDensity = () => setDensity(density === "compact" ? "comfortable" : "compact");
 
   useEffect(() => {
     let cancelled = false;
