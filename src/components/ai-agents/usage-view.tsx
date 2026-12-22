@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import { SETTINGS_HEADING } from "@/components/settings/settings-group";
@@ -98,25 +98,28 @@ export function UsageView() {
   );
   const num = useMemo(() => new Intl.NumberFormat(language), [language]);
 
-  const load = useCallback(async () => {
-    setFailed(false);
-    try {
-      const [u, s] = await Promise.all([
-        fetch("/api/ai/usage", { cache: "no-store" }),
-        fetch("/api/ai/settings", { cache: "no-store" }),
-      ]);
-      if (!u.ok || !s.ok) throw new Error("load failed");
-      setUsage((await u.json()) as UsageResponse);
-      setTotals((await s.json()) as SettingsResponse);
-    } catch (err) {
-      console.error("[ai-usage] load failed:", err);
-      setFailed(true);
-    }
-  }, []);
+  // Bumped by "Tentar de novo" to re-run the load effect.
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
-    if (!profileLoading && canManageMembers) void load();
-  }, [profileLoading, canManageMembers, load]);
+    if (profileLoading || !canManageMembers) return;
+    async function load() {
+      setFailed(false);
+      try {
+        const [u, s] = await Promise.all([
+          fetch("/api/ai/usage", { cache: "no-store" }),
+          fetch("/api/ai/settings", { cache: "no-store" }),
+        ]);
+        if (!u.ok || !s.ok) throw new Error("load failed");
+        setUsage((await u.json()) as UsageResponse);
+        setTotals((await s.json()) as SettingsResponse);
+      } catch (err) {
+        console.error("[ai-usage] load failed:", err);
+        setFailed(true);
+      }
+    }
+    void load();
+  }, [profileLoading, canManageMembers, reloadKey]);
 
   if (!profileLoading && !canManageMembers) {
     return <p className="p-6 text-sm text-muted-foreground">{t("Só administradores veem o consumo da IA.")}</p>;
@@ -125,7 +128,7 @@ export function UsageView() {
     return (
       <p role="alert" className="p-6 text-sm text-destructive">
         {t("Não foi possível carregar o consumo.")}{" "}
-        <button type="button" className="underline" onClick={() => void load()}>
+        <button type="button" className="underline" onClick={() => setReloadKey((k) => k + 1)}>
           {t("Tentar de novo")}
         </button>
       </p>

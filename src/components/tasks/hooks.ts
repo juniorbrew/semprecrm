@@ -22,16 +22,18 @@ export function useTaskStatuses(opts: { enabled?: boolean } = {}) {
   const [statuses, setStatuses] = useState<TaskStatus[]>([]);
   const [loading, setLoading] = useState(enabled);
 
-  const refresh = useCallback(async () => {
-    if (!accountId) return;
-    try {
-      const rows = await listTaskStatuses(createClient(), accountId);
-      setStatuses(rows);
-    } catch (err) {
-      console.error("[tasks] statuses:", err);
-    } finally {
-      setLoading(false);
-    }
+  const refresh = useCallback(() => {
+    if (!accountId) return Promise.resolve();
+    return listTaskStatuses(createClient(), accountId)
+      .then((rows) => {
+        setStatuses(rows);
+      })
+      .catch((err) => {
+        console.error("[tasks] statuses:", err);
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   }, [accountId]);
 
   useEffect(() => {

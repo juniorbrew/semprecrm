@@ -174,11 +174,11 @@ export function SalesGoalsCard({ refreshToken = 0 }: { refreshToken?: number }) 
       : fmt(g, n)
   const plain = (g: GoalProgress, n: number) => (g.metric === 'won_value' ? money(n) : n.toLocaleString(language))
 
-  const monthLabel = useMemo(() => {
-    const [y, m] = shown.split('-').map(Number)
-    const s = new Intl.DateTimeFormat(language, { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(Date.UTC(y, m - 1, 1))
-    return s.charAt(0).toUpperCase() + s.slice(1)
-  }, [shown, language])
+  const [shownYear, shownMonth] = shown.split('-').map(Number)
+  const monthText = new Intl.DateTimeFormat(language, { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(
+    Date.UTC(shownYear, shownMonth - 1, 1),
+  )
+  const monthLabel = monthText.charAt(0).toUpperCase() + monthText.slice(1)
 
   const loading = profileLoading || rows === null
   // A seller with nothing assigned does not need an empty box on the dashboard.

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -257,11 +257,13 @@ export function DealSummaryCard({ conversationId, canWrite, onApplied }: CardPro
   const [closed, setClosed] = useState(false);
 
   // Another conversation = another summary.
-  useEffect(() => {
+  const [summaryConversationId, setSummaryConversationId] = useState(conversationId);
+  if (summaryConversationId !== conversationId) {
+    setSummaryConversationId(conversationId);
     setState(null);
     setResults(null);
     setClosed(false);
-  }, [conversationId]);
+  }
 
   if (!canWrite || !conversationId || !aiStatus?.available) return null;
   const data = state?.conversationId === conversationId ? state.data : null;

@@ -52,19 +52,29 @@ export function ScheduledMessagesPanel({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string; text: string; when: string; error: string | null } | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const body = await call(`/api/inbox/scheduled?conversation_id=${encodeURIComponent(conversationId)}`);
-      setItems((body.items as ScheduledItem[]) ?? []);
-      setWindowEnds(typeof body.window_ends_at === "string" ? new Date(body.window_ends_at).getTime() : null);
-    } catch {
-      /* keep what is on screen; the next poll retries */
-    }
-  }, [conversationId]);
+  const load = useCallback(
+    () =>
+      call(`/api/inbox/scheduled?conversation_id=${encodeURIComponent(conversationId)}`)
+        .then((body) => {
+          setItems((body.items as ScheduledItem[]) ?? []);
+          setWindowEnds(typeof body.window_ends_at === "string" ? new Date(body.window_ends_at).getTime() : null);
+        })
+        .catch(() => {
+          /* keep what is on screen; the next poll retries */
+        }),
+    [conversationId],
+  );
 
-  useEffect(() => {
+  // Another conversation (or a refresh request) starts from an empty list.
+  const resetKey = `${conversationId}|${refreshKey}`;
+  const [prevResetKey, setPrevResetKey] = useState(resetKey);
+  if (prevResetKey !== resetKey) {
+    setPrevResetKey(resetKey);
     setItems([]);
     setEditing(null);
+  }
+
+  useEffect(() => {
     void load();
     const timer = setInterval(() => void load(), POLL_MS);
     const onVisible = () => document.visibilityState === "visible" && void load();

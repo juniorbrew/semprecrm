@@ -444,10 +444,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.location.href = '/login';
   }, []);
 
+  const userId = user?.id;
   const refreshProfile = useCallback(async () => {
-    if (!user?.id) return;
-    await fetchProfile(user.id);
-  }, [user?.id, fetchProfile]);
+    if (!userId) return;
+    await fetchProfile(userId);
+  }, [userId, fetchProfile]);
 
   // Derive the role booleans once per profile change rather than on
   // every consumer render. Cheap regardless, but the memo also gives
@@ -482,13 +483,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Cheaper than refreshProfile when only the account row changed
   // (Settings → Atendimento): one select, no profile / admin probe.
+  const accountId = account?.id;
   const refreshAccount = useCallback(async () => {
-    if (!account?.id) return;
+    if (!accountId) return;
     const supabase = createClient();
     const { data, error } = await supabase
       .from('accounts')
       .select(ACCOUNT_SELECT)
-      .eq('id', account.id)
+      .eq('id', accountId)
       .maybeSingle();
     if (error || !data) return;
     const row = data as unknown as Partial<AccountSummary> & {
@@ -518,7 +520,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         : prev
     );
-  }, [account?.id]);
+  }, [accountId]);
 
   // Branding follows the same rule as preferences — parsed once per
   // account row so the shell / sidebar get a stable object.

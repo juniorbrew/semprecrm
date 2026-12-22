@@ -60,8 +60,7 @@ export function DealDrawer({
 
   const [mode, setMode] = useState<Mode>("view");
   const [busy, setBusy] = useState<Busy>(null);
-  const [conversation, setConversation] = useState<Conversation | null>(null);
-  const [conversationLoading, setConversationLoading] = useState(false);
+  const [resolved, setResolved] = useState<{ key: string; conversation: Conversation | null } | null>(null);
   const [lostDialogOpen, setLostDialogOpen] = useState(false);
 
   const dealId = deal?.id ?? null;
@@ -69,16 +68,20 @@ export function DealDrawer({
   const linkedConversationId = deal?.conversation_id ?? null;
 
   // Always land on the read view when a (different) deal opens.
-  useEffect(() => {
+  const [seededMode, setSeededMode] = useState<{ open: boolean; dealId: string | null } | null>(null);
+  if (seededMode?.open !== open || seededMode?.dealId !== dealId) {
+    setSeededMode({ open, dealId });
     if (open) setMode("view");
-  }, [open, dealId]);
+  }
 
   // Resolve "the contact's conversation": the one explicitly linked to
   // the deal when there is one, otherwise the contact's most recent.
+  const conversationKey = open && dealId ? `${dealId}|${contactId}|${linkedConversationId}` : null;
+  const conversation = resolved?.conversation ?? null;
+  const conversationLoading = conversationKey !== null && resolved?.key !== conversationKey;
   useEffect(() => {
-    if (!open || !dealId) return;
+    if (!conversationKey) return;
     let cancelled = false;
-    setConversationLoading(true);
     (async () => {
       let found: Conversation | null = null;
       if (linkedConversationId) {
@@ -88,13 +91,12 @@ export function DealDrawer({
         found = await findConversationByContact(supabase, contactId);
       }
       if (cancelled) return;
-      setConversation(found);
-      setConversationLoading(false);
+      setResolved({ key: conversationKey, conversation: found });
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, dealId, contactId, linkedConversationId, supabase]);
+  }, [conversationKey, contactId, linkedConversationId, supabase]);
 
   /**
    * Won / reopen save immediately (and clear any loss reason). Lost

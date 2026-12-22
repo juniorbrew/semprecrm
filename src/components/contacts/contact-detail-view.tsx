@@ -157,100 +157,125 @@ export function ContactDetailView({
   const [deals, setDeals] = useState<Deal[]>([]);
   const [loadingDeals, setLoadingDeals] = useState(false);
 
-  const fetchContact = useCallback(async () => {
-    if (!contactId) return;
-    setLoading(true);
-
-    const { data } = await supabase
-      .from('contacts')
-      .select('*')
-      .eq('id', contactId)
-      .single();
-
-    if (data) {
-      setContact(data);
-      setEditName(data.name ?? '');
-      setEditPhone(data.phone ?? '');
-      setEditEmail(data.email ?? '');
-      setEditCompany(data.company ?? '');
-    }
-    setLoading(false);
+  // The fetchers below clear their own `loading*` flag when they finish; whoever
+  // asks for a (re)load flags it first (see the seed below and the call sites).
+  const fetchContact = useCallback(() => {
+    if (!contactId) return Promise.resolve();
+    return Promise.resolve(supabase.from('contacts').select('*').eq('id', contactId).single())
+      .then(({ data }) => {
+        if (data) {
+          setContact(data);
+          setEditName(data.name ?? '');
+          setEditPhone(data.phone ?? '');
+          setEditEmail(data.email ?? '');
+          setEditCompany(data.company ?? '');
+        }
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   }, [contactId, supabase]);
 
-  const fetchConversations = useCallback(async () => {
-    if (!contactId) return;
-    setLoadingConversations(true);
+  const fetchConversations = useCallback(() => {
+    if (!contactId) return Promise.resolve();
     // Shared with the deal drawer (Pipelines) so both screens agree on
     // which thread is "the contact's conversation": newest activity first.
-    setConversations(await listConversationsByContact(supabase, contactId));
-    setLoadingConversations(false);
+    return listConversationsByContact(supabase, contactId)
+      .then((rows) => {
+        setConversations(rows);
+      })
+      .finally(() => {
+        setLoadingConversations(false);
+      });
   }, [contactId, supabase]);
 
-  const fetchTags = useCallback(async () => {
-    if (!contactId) return;
-
-    const [tagsRes, contactTagsRes] = await Promise.all([
+  const fetchTags = useCallback(() => {
+    if (!contactId) return Promise.resolve();
+    return Promise.all([
       supabase.from('tags').select('*').order('name'),
       supabase.from('contact_tags').select('tag_id').eq('contact_id', contactId),
-    ]);
-
-    if (tagsRes.data) setAllTags(tagsRes.data);
-    if (contactTagsRes.data) {
-      setContactTagIds(contactTagsRes.data.map((ct) => ct.tag_id));
-    }
+    ]).then(([tagsRes, contactTagsRes]) => {
+      if (tagsRes.data) setAllTags(tagsRes.data);
+      if (contactTagsRes.data) {
+        setContactTagIds(contactTagsRes.data.map((ct) => ct.tag_id));
+      }
+    });
   }, [contactId, supabase]);
 
-  const fetchNotes = useCallback(async () => {
-    if (!contactId) return;
-    setLoadingNotes(true);
-
-    const { data } = await supabase
-      .from('contact_notes')
-      .select('*')
-      .eq('contact_id', contactId)
-      .order('created_at', { ascending: false });
-
-    if (data) setNotes(data);
-    setLoadingNotes(false);
+  const fetchNotes = useCallback(() => {
+    if (!contactId) return Promise.resolve();
+    return Promise.resolve(
+      supabase
+        .from('contact_notes')
+        .select('*')
+        .eq('contact_id', contactId)
+        .order('created_at', { ascending: false }),
+    )
+      .then(({ data }) => {
+        if (data) setNotes(data);
+      })
+      .finally(() => {
+        setLoadingNotes(false);
+      });
   }, [contactId, supabase]);
 
-  const fetchCustomFields = useCallback(async () => {
-    if (!contactId) return;
-    setLoadingCustom(true);
-
-    const [fieldsRes, valuesRes] = await Promise.all([
+  const fetchCustomFields = useCallback(() => {
+    if (!contactId) return Promise.resolve();
+    return Promise.all([
       supabase.from('custom_fields').select('*').order('field_name'),
       supabase
         .from('contact_custom_values')
         .select('*')
         .eq('contact_id', contactId),
-    ]);
-
-    if (fieldsRes.data) setCustomFields(fieldsRes.data);
-    if (valuesRes.data) {
-      const map: Record<string, string> = {};
-      valuesRes.data.forEach((v) => {
-        map[v.custom_field_id] = v.value ?? '';
+    ])
+      .then(([fieldsRes, valuesRes]) => {
+        if (fieldsRes.data) setCustomFields(fieldsRes.data);
+        if (valuesRes.data) {
+          const map: Record<string, string> = {};
+          valuesRes.data.forEach((v) => {
+            map[v.custom_field_id] = v.value ?? '';
+          });
+          setCustomValues(map);
+          setDateFieldIds(
+            new Set(Object.keys(map).filter((id) => isIsoDate(map[id])))
+          );
+        }
+      })
+      .finally(() => {
+        setLoadingCustom(false);
       });
-      setCustomValues(map);
-      setDateFieldIds(
-        new Set(Object.keys(map).filter((id) => isIsoDate(map[id])))
-      );
-    }
-    setLoadingCustom(false);
   }, [contactId, supabase]);
 
-  const fetchDeals = useCallback(async () => {
-    if (!contactId) return;
-    setLoadingDeals(true);
-    const { data } = await supabase
-      .from('deals')
-      .select('*, stage:pipeline_stages(*)')
-      .eq('contact_id', contactId)
-      .order('created_at', { ascending: false });
-    setDeals((data ?? []) as Deal[]);
-    setLoadingDeals(false);
+  const fetchDeals = useCallback(() => {
+    if (!contactId) return Promise.resolve();
+    return Promise.resolve(
+      supabase
+        .from('deals')
+        .select('*, stage:pipeline_stages(*)')
+        .eq('contact_id', contactId)
+        .order('created_at', { ascending: false }),
+    )
+      .then(({ data }) => {
+        setDeals((data ?? []) as Deal[]);
+      })
+      .finally(() => {
+        setLoadingDeals(false);
+      });
   }, [contactId, supabase]);
+
+  // Opening a contact starts every section in its loading state.
+  const loadKey = open && contactId ? contactId : null;
+  const [seededLoadKey, setSeededLoadKey] = useState<string | null>(null);
+  if (seededLoadKey !== loadKey) {
+    setSeededLoadKey(loadKey);
+    if (loadKey) {
+      setLoading(true);
+      setLoadingConversations(true);
+      setLoadingNotes(true);
+      setLoadingCustom(true);
+      setLoadingDeals(true);
+    }
+  }
 
   useEffect(() => {
     if (open && contactId) {
@@ -354,6 +379,7 @@ export function ContactDetailView({
     } else {
       toast.success(t('Contact updated'));
       setMode('view');
+      setLoading(true);
       fetchContact();
       onUpdated();
     }
@@ -423,6 +449,7 @@ export function ContactDetailView({
       toast.error(t('Failed to add note'));
     } else {
       setNewNote('');
+      setLoadingNotes(true);
       fetchNotes();
       toast.success(t('Note added'));
     }
@@ -1109,8 +1136,10 @@ export function ContactDetailView({
                   <ContactPrivacySection
                     contact={contact}
                     onChanged={() => {
+                      setLoading(true);
                       fetchContact();
                       // Message previews are scrubbed too.
+                      setLoadingConversations(true);
                       fetchConversations();
                       onUpdated();
                     }}

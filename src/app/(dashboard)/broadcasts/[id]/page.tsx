@@ -159,9 +159,9 @@ export default function BroadcastDetailPage() {
   const [counts, setCounts] = useState<OutstandingCounts>(NO_COUNTS);
   const canSend = useCan('send-messages');
 
-  const fetchData = useCallback(async () => {
-    try {
-      const supabase = createClient();
+  const fetchData = useCallback(() => {
+    const supabase = createClient();
+    const loadAll = async () => {
 
       const { data: bc, error: bcError } = await supabase
         .from('broadcasts')
@@ -170,7 +170,6 @@ export default function BroadcastDetailPage() {
         .single();
 
       if (bcError) throw bcError;
-      setBroadcast(bc);
 
       const { data: recs, error: recsError } = await supabase
         .from('broadcast_recipients')
@@ -179,7 +178,6 @@ export default function BroadcastDetailPage() {
         .order('created_at', { ascending: false });
 
       if (recsError) throw recsError;
-      setRecipients(recs ?? []);
 
       // The list above is capped at 1000 rows by PostgREST; the numbers
       // that drive Resume / Retry come from exact counts instead.
@@ -204,12 +202,18 @@ export default function BroadcastDetailPage() {
         countOf('failed', false),
         countOf('uncertain'),
       ]);
-      setCounts({ pending, sending, failed, legacyFailed, uncertain });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load broadcast');
-    } finally {
-      setLoading(false);
-    }
+      return { bc, recs: recs ?? [], counts: { pending, sending, failed, legacyFailed, uncertain } };
+    };
+    return loadAll()
+      .then(({ bc, recs, counts: c }) => {
+        setBroadcast(bc);
+        setRecipients(recs);
+        setCounts(c);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Failed to load broadcast');
+      })
+      .finally(() => setLoading(false));
   }, [broadcastId]);
 
   useEffect(() => {

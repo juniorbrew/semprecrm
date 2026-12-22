@@ -233,41 +233,41 @@ export function TemplateManager() {
 
   // Resize body_samples so it always has exactly bodyVarCount entries.
   // (We mutate via setForm in an effect so React owns the state.)
-  useEffect(() => {
-    setForm((prev) => {
-      if (prev.body_samples.length === bodyVarCount) return prev;
-      const next = prev.body_samples.slice(0, bodyVarCount);
-      while (next.length < bodyVarCount) next.push('');
-      return { ...prev, body_samples: next };
-    });
-  }, [bodyVarCount]);
+  if (form.body_samples.length !== bodyVarCount) {
+    const next = form.body_samples.slice(0, bodyVarCount);
+    while (next.length < bodyVarCount) next.push('');
+    setForm({ ...form, body_samples: next });
+  }
+
+  // Without a signed-in user there is nothing to load.
+  const showLoading = loading && (authLoading || !!user);
 
   useEffect(() => {
-    if (authLoading) return;
-    if (!user) {
-      setLoading(false);
-      return;
-    }
+    if (authLoading || !user) return;
     fetchTemplates(user.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, user?.id]);
 
-  async function fetchTemplates(userId: string) {
-    try {
-      setLoading(true);
-      const { data, error } = await supabase
+  // Callers that refetch over a list already on screen flag `loading` first.
+  function fetchTemplates(userId: string) {
+    return Promise.resolve(
+      supabase
         .from('message_templates')
         .select('*')
         .eq('user_id', userId)
-        .order('created_at', { ascending: false });
-      if (error) throw error;
-      setTemplates(data || []);
-    } catch (err) {
-      console.error('Failed to fetch templates:', err);
-      toast.error('Failed to load templates');
-    } finally {
-      setLoading(false);
-    }
+        .order('created_at', { ascending: false }),
+    )
+      .then(({ data, error }) => {
+        if (error) throw error;
+        setTemplates(data || []);
+      })
+      .catch((err) => {
+        console.error('Failed to fetch templates:', err);
+        toast.error('Failed to load templates');
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   }
 
   function buildSubmitPayload() {
@@ -345,7 +345,10 @@ export function TemplateManager() {
       }
       // Refresh first, then close — re-opening the dialog
       // immediately should not show a stale list.
-      if (user) await fetchTemplates(user.id);
+      if (user) {
+        setLoading(true);
+        await fetchTemplates(user.id);
+      }
       toast.success(
         data.dry_run
           ? isEdit
@@ -399,6 +402,7 @@ export function TemplateManager() {
           { duration: 10000 },
         );
       }
+      setLoading(true);
       await fetchTemplates(user.id);
     } catch (err) {
       console.error('Template sync error:', err);
@@ -512,7 +516,7 @@ export function TemplateManager() {
     }));
   }
 
-  if (loading) {
+  if (showLoading) {
     return (
       <div className="flex items-center justify-center py-12">
         <Loader2 className="size-5 animate-spin text-muted-foreground" />

@@ -170,11 +170,9 @@ export function CompanyFormBody({
 
   // Duplicate check while typing: a complete, valid CNPJ is looked up
   // in the account (RLS-scoped) — the company being edited excluded.
+  if (!cnpjValid && duplicate) setDuplicate(null);
   useEffect(() => {
-    if (!cnpjValid) {
-      setDuplicate(null);
-      return;
-    }
+    if (!cnpjValid) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       findCompanyByCnpj(createClient(), cnpjDigits, { accountId, excludeId: company?.id })

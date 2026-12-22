@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 
@@ -25,9 +25,11 @@ export function MfaRequirementToggle() {
   const [saving, setSaving] = useState(false);
 
   // Follow the account row (another tab may have saved meanwhile).
-  useEffect(() => {
+  const [seededRequire, setSeededRequire] = useState(preferences.require_mfa_admins);
+  if (seededRequire !== preferences.require_mfa_admins) {
+    setSeededRequire(preferences.require_mfa_admins);
     setChecked(preferences.require_mfa_admins);
-  }, [preferences.require_mfa_admins]);
+  }
 
   const onChange = async (next: boolean) => {
     const previous = checked;

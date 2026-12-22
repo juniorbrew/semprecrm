@@ -21,16 +21,21 @@ export function useAgendaConfig(enabled = true) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(enabled);
 
-  const reload = useCallback(async () => {
-    try {
-      setConfig(await agendaFetch<AgendaConfig>("/api/agenda/config"));
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "error");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const reload = useCallback(
+    () =>
+      agendaFetch<AgendaConfig>("/api/agenda/config")
+        .then((cfg) => {
+          setConfig(cfg);
+          setError(null);
+        })
+        .catch((err) => {
+          setError(err instanceof Error ? err.message : "error");
+        })
+        .finally(() => {
+          setLoading(false);
+        }),
+    [],
+  );
 
   useEffect(() => {
     if (!enabled) return;

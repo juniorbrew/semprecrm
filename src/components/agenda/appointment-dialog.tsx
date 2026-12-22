@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { CalendarCheck, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -311,7 +311,7 @@ function BookBody({
     key.current = newKey();
   }, [serviceId, resourceId, slot?.starts_at, contact?.id, encaixe]);
 
-  const submit = useCallback(async () => {
+  const submit = async () => {
     if (!service || !slot || !contact) return;
     setBusy(true);
     try {
@@ -339,7 +339,7 @@ function BookBody({
     } finally {
       setBusy(false);
     }
-  }, [service, slot, contact, resourceId, conversationId, notes, confirmed, encaixe, copy, onSaved]);
+  };
 
   if (services.length === 0) {
     return (

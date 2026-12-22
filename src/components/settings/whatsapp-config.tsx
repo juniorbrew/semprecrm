@@ -341,9 +341,9 @@ function WhatsAppOfficialConfig() {
       ? `${window.location.origin}/api/whatsapp/webhook`
       : '';
 
-  const fetchConfig = useCallback(async (acctId: string) => {
-    setLoading(true);
-    try {
+  // Callers that refetch over a form already on screen flag `loading` first.
+  const fetchConfig = useCallback(
+    (acctId: string) =>
       // Load form values from Supabase (shows what's in DB).
       // Switched from `user_id` (which would only match the row's
       // original author) to `account_id` so every member of the
@@ -351,77 +351,82 @@ function WhatsAppOfficialConfig() {
       // on the table guarantees the .maybeSingle() return type
       // remains accurate. The token columns are not readable by the
       // browser (migration 076); the form shows a masked placeholder.
-      const { data, error } = await supabase
-        .from('whatsapp_config')
-        .select('id, user_id, phone_number_id, waba_id, status, connected_at, registered_at, subscribed_apps_at, last_registration_error, created_at, updated_at')
-        .eq('account_id', acctId)
-        .maybeSingle();
+      Promise.resolve(
+        supabase
+          .from('whatsapp_config')
+          .select('id, user_id, phone_number_id, waba_id, status, connected_at, registered_at, subscribed_apps_at, last_registration_error, created_at, updated_at')
+          .eq('account_id', acctId)
+          .maybeSingle(),
+      )
+        .then(async ({ data, error }) => {
+          if (error) {
+            console.error('Failed to load config row:', error);
+          }
 
-      if (error) {
-        console.error('Failed to load config row:', error);
-      }
+          if (data) {
+            setConfig(data);
+            setPhoneNumberId(data.phone_number_id || '');
+            setWabaId(data.waba_id || '');
+            setAccessToken(MASKED_TOKEN);
+            setVerifyToken('');
+            setPin('');
+            setTokenEdited(false);
+          } else {
+            setConfig(null);
+            setPhoneNumberId('');
+            setWabaId('');
+            setAccessToken('');
+            setVerifyToken('');
+            setPin('');
+            setTokenEdited(false);
+          }
+          // Clear any stale probe result when reloading the row.
+          setRegistrationProbe(null);
 
-      if (data) {
-        setConfig(data);
-        setPhoneNumberId(data.phone_number_id || '');
-        setWabaId(data.waba_id || '');
-        setAccessToken(MASKED_TOKEN);
-        setVerifyToken('');
-        setPin('');
-        setTokenEdited(false);
-      } else {
-        setConfig(null);
-        setPhoneNumberId('');
-        setWabaId('');
-        setAccessToken('');
-        setVerifyToken('');
-        setPin('');
-        setTokenEdited(false);
-      }
-      // Clear any stale probe result when reloading the row.
-      setRegistrationProbe(null);
+          // Then verify health via the API (decrypts token + pings Meta)
+          if (data) {
+            try {
+              const res = await fetch('/api/whatsapp/config', { method: 'GET' });
+              const payload = await res.json();
 
-      // Then verify health via the API (decrypts token + pings Meta)
-      if (data) {
-        try {
-          const res = await fetch('/api/whatsapp/config', { method: 'GET' });
-          const payload = await res.json();
-
-          if (!res.ok) {
-            // 401 / 429: not a verdict on the connection — keep the
-            // current status and just tell the user.
-            toast.error(t(payload?.error || 'API connection failed'));
-          } else if (payload.connected) {
-            setConnectionStatus('connected');
+              if (!res.ok) {
+                // 401 / 429: not a verdict on the connection — keep the
+                // current status and just tell the user.
+                toast.error(t(payload?.error || 'API connection failed'));
+              } else if (payload.connected) {
+                setConnectionStatus('connected');
+                setResetReason(null);
+                setStatusMessage('');
+                setStatusMeta(null);
+                setWabaSubscription(payload.waba_subscription ?? null);
+              } else {
+                setConnectionStatus('disconnected');
+                setResetReason(payload.needs_reset ? 'token_corrupted' : payload.reason === 'meta_api_error' ? 'meta_api_error' : null);
+                setStatusMessage(localized(payload.message, payload.message_pt));
+                setStatusMeta(payload.meta ?? null);
+                setWabaSubscription(null);
+              }
+            } catch (err) {
+              console.error('Health check failed:', err);
+              setConnectionStatus('disconnected');
+            }
+          } else {
+            setConnectionStatus('disconnected');
             setResetReason(null);
             setStatusMessage('');
             setStatusMeta(null);
-            setWabaSubscription(payload.waba_subscription ?? null);
-          } else {
-            setConnectionStatus('disconnected');
-            setResetReason(payload.needs_reset ? 'token_corrupted' : payload.reason === 'meta_api_error' ? 'meta_api_error' : null);
-            setStatusMessage(localized(payload.message, payload.message_pt));
-            setStatusMeta(payload.meta ?? null);
             setWabaSubscription(null);
           }
-        } catch (err) {
-          console.error('Health check failed:', err);
-          setConnectionStatus('disconnected');
-        }
-      } else {
-        setConnectionStatus('disconnected');
-        setResetReason(null);
-        setStatusMessage('');
-        setStatusMeta(null);
-        setWabaSubscription(null);
-      }
-    } catch (err) {
-      console.error('fetchConfig error:', err);
-      toast.error(t('Failed to load WhatsApp configuration'));
-    } finally {
-      setLoading(false);
-    }
-  }, [supabase, t, localized]);
+        })
+        .catch((err) => {
+          console.error('fetchConfig error:', err);
+          toast.error(t('Failed to load WhatsApp configuration'));
+        })
+        .finally(() => {
+          setLoading(false);
+        }),
+    [supabase, t, localized],
+  );
 
   useEffect(() => {
     // Need both the auth session (`!authLoading`) AND the profile
@@ -429,11 +434,7 @@ function WhatsAppOfficialConfig() {
     // second guard, the effect would fire with `accountId === null`
     // for the first render window and bail without ever retrying
     // once the profile arrives.
-    if (authLoading || profileLoading) return;
-    if (!user || !accountId) {
-      setLoading(false);
-      return;
-    }
+    if (authLoading || profileLoading || !user || !accountId) return;
     fetchConfig(accountId);
   }, [authLoading, profileLoading, user, accountId, fetchConfig]);
 
@@ -556,7 +557,10 @@ function WhatsAppOfficialConfig() {
         setPin('');
       }
 
-      if (accountId) await fetchConfig(accountId);
+      if (accountId) {
+        setLoading(true);
+        await fetchConfig(accountId);
+      }
     } catch (err) {
       console.error('Save error:', err);
       toast.error(t('Failed to save configuration'));
@@ -630,7 +634,10 @@ function WhatsAppOfficialConfig() {
           { duration: 8000 },
         );
       }
-      if (accountId) await fetchConfig(accountId);
+      if (accountId) {
+        setLoading(true);
+        await fetchConfig(accountId);
+      }
     } catch (err) {
       console.error('verify-registration failed:', err);
       toast.error(t('Could not reach the verification endpoint.'));
@@ -681,7 +688,8 @@ function WhatsAppOfficialConfig() {
     toast.success(t('Webhook URL copied to clipboard'));
   }
 
-  if (loading) {
+  // Without a signed-in user and account there is nothing to load.
+  if (loading && (authLoading || profileLoading || (!!user && !!accountId))) {
     return (
       <div className="flex items-center justify-center py-12">
         <Loader2 className="size-5 animate-spin text-muted-foreground" />

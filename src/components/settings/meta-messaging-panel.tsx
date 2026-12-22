@@ -67,27 +67,36 @@ export function MetaMessagingPanel() {
   const [pages, setPages] = useState<PageOption[] | null>(null);
   const [picking, setPicking] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch('/api/meta/messaging/status', { cache: 'no-store' });
-      if (res.ok) setStatus((await res.json()) as StatusMap);
-    } catch {
-      /* the cards just stay in their loading state */
-    }
-  }, []);
+  const load = useCallback(
+    () =>
+      fetch('/api/meta/messaging/status', { cache: 'no-store' })
+        .then(async (res) => {
+          if (res.ok) setStatus((await res.json()) as StatusMap);
+        })
+        .catch(() => {
+          /* the cards just stay in their loading state */
+        }),
+    [],
+  );
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  // Result of the OAuth round trip, then clean the query so a refresh does not repeat it.
+  // Result of the OAuth round trip: a page to pick is picked up while rendering...
+  const queryKey = searchParams.toString();
+  const [seenQuery, setSeenQuery] = useState('');
+  if (seenQuery !== queryKey) {
+    setSeenQuery(queryKey);
+    if (searchParams.get('meta') === 'pick') setPickSession(searchParams.get('session'));
+  }
+  // ...then clean the query so a refresh does not repeat it.
   useEffect(() => {
     const meta = searchParams.get('meta');
     const error = searchParams.get('meta_error');
     if (!meta && !error) return;
     if (meta === 'connected') toast.success(t('Channel connected'));
-    else if (meta === 'pick') setPickSession(searchParams.get('session'));
-    else if (error) toast.error(t(ERRORS[error] ?? ERRORS.provider));
+    else if (meta !== 'pick' && error) toast.error(t(ERRORS[error] ?? ERRORS.provider));
     const params = new URLSearchParams(searchParams.toString());
     for (const k of ['meta', 'meta_error', 'kind', 'session']) params.delete(k);
     router.replace(`${pathname}?${params.toString()}`, { scroll: false });

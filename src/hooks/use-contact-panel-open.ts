@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 /** Pre-redesign key (one value for every user of the browser); still read as a fallback. */
 const LEGACY_KEY = "wacrm:inbox:contact-panel-open";
@@ -29,21 +29,36 @@ export function writeContactPanelOpen(userId: string | null | undefined, open: b
   }
 }
 
+const listeners = new Set<() => void>();
+// Choices made while storage is blocked still have to flip the panel.
+const memory = new Map<string, boolean>();
+
+function subscribe(onChange: () => void) {
+  listeners.add(onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    listeners.delete(onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
 /**
  * Contact panel shown/hidden, remembered per user. Starts `true` on the
- * server and reconciles after mount (reading storage in the initializer
+ * server and reconciles after hydration (reading storage in the initializer
  * would be a hydration mismatch).
  */
 export function useContactPanelOpen(userId: string | null | undefined) {
-  const [open, setOpen] = useState(true);
-  useEffect(() => {
-    setOpen(readContactPanelOpen(userId));
-  }, [userId]);
+  const open = useSyncExternalStore(
+    subscribe,
+    () => memory.get(userId ?? "") ?? readContactPanelOpen(userId),
+    () => true,
+  );
   const toggle = useCallback(() => {
-    setOpen((prev) => {
-      writeContactPanelOpen(userId, !prev);
-      return !prev;
-    });
+    const next = !(memory.get(userId ?? "") ?? readContactPanelOpen(userId));
+    writeContactPanelOpen(userId, next);
+    if (readContactPanelOpen(userId) === next) memory.delete(userId ?? "");
+    else memory.set(userId ?? "", next);
+    listeners.forEach((l) => l());
   }, [userId]);
   return [open, toggle] as const;
 }

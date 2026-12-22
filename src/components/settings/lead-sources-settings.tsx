@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -127,17 +127,19 @@ export function LeadSourcesSettings() {
   const [deleting, setDeleting] = useState(false);
   const [resources, setResources] = useState<Resources>(EMPTY_RESOURCES);
 
-  const reload = useCallback(async () => {
-    if (!accountId) return;
-    try {
-      const rows = await listLeadSources(supabase, accountId);
-      setSources(rows);
-    } catch (err) {
-      console.error(err);
-      toast.error(t('Failed to load lead sources'));
-    } finally {
-      setLoading(false);
-    }
+  const reload = useCallback(() => {
+    if (!accountId) return Promise.resolve();
+    return listLeadSources(supabase, accountId)
+      .then((rows) => {
+        setSources(rows);
+      })
+      .catch((err) => {
+        console.error(err);
+        toast.error(t('Failed to load lead sources'));
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   }, [accountId, supabase, t]);
 
   useEffect(() => {
@@ -514,6 +516,9 @@ function useCopy() {
   return { copied, copy };
 }
 
+// Nothing to subscribe to: the value only differs between server and client.
+const noopSubscribe = () => () => {};
+
 function SourceDetail({
   source,
   resources,
@@ -534,30 +539,39 @@ function SourceDetail({
   const [openEvent, setOpenEvent] = useState<string | null>(null);
   const [rotating, setRotating] = useState(false);
   const [confirmRotate, setConfirmRotate] = useState(false);
-  const [siteUrl, setSiteUrl] = useState(() => resolveSiteUrl(process.env.NEXT_PUBLIC_SITE_URL, undefined));
-
   // `window.location.origin` is only known on the client.
-  useEffect(() => {
-    setSiteUrl(resolveSiteUrl());
-  }, []);
+  const siteUrl = useSyncExternalStore(
+    noopSubscribe,
+    () => resolveSiteUrl(),
+    () => resolveSiteUrl(process.env.NEXT_PUBLIC_SITE_URL, undefined),
+  );
 
   const url = leadWebhookUrl(source.token, siteUrl);
   const curl = curlExample(url, source.field_map);
   const html = htmlFormExample(url, source.field_map);
 
-  const loadEvents = useCallback(async () => {
-    setEventsLoading(true);
-    try {
-      const [rows] = await Promise.all([listLeadSourceEvents(supabase, source.id), onRefresh()]);
-      setEvents(rows);
-    } catch (err) {
-      console.error(err);
-      toast.error(t('Failed to load submissions'));
-    } finally {
-      setEventsLoading(false);
-    }
-  }, [source.id, supabase, t, onRefresh]);
+  const loadEvents = useCallback(
+    () =>
+      Promise.all([listLeadSourceEvents(supabase, source.id), onRefresh()])
+        .then(([rows]) => {
+          setEvents(rows);
+        })
+        .catch((err) => {
+          console.error(err);
+          toast.error(t('Failed to load submissions'));
+        })
+        .finally(() => {
+          setEventsLoading(false);
+        }),
+    [source.id, supabase, t, onRefresh],
+  );
 
+  // Another source starts in the loading state; the effect below fetches its submissions.
+  const [eventsSourceId, setEventsSourceId] = useState(source.id);
+  if (eventsSourceId !== source.id) {
+    setEventsSourceId(source.id);
+    setEventsLoading(true);
+  }
   useEffect(() => {
     void loadEvents();
   }, [loadEvents]);
@@ -682,7 +696,10 @@ function SourceDetail({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => void loadEvents()}
+              onClick={() => {
+                setEventsLoading(true);
+                void loadEvents();
+              }}
               disabled={eventsLoading}
               aria-label={t('Refresh')}
               className="text-muted-foreground"

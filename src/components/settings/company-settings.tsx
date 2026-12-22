@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import { Check, Loader2 } from 'lucide-react';
 
@@ -66,20 +66,23 @@ export function CompanySettings() {
   const [saving, setSaving] = useState(false);
 
   // Seed from the account row (and re-seed after a successful save).
-  useEffect(() => {
-    if (!account) return;
-    const type: PersonType = account.person_type === 'pj' ? 'pj' : 'pf';
-    setPersonType(type);
-    setName(account.name);
-    setValues({
-      taxId: account.tax_id ? formatTaxId(type, account.tax_id) : '',
-      legalName: account.legal_name ?? '',
-      tradeName: '',
-    });
-    setErrors({});
-    setContact(contactFromAccount(account));
-    setContactErrors({});
-  }, [account]);
+  const [seededAccount, setSeededAccount] = useState<typeof account>(null);
+  if (seededAccount !== account) {
+    setSeededAccount(account);
+    if (account) {
+      const type: PersonType = account.person_type === 'pj' ? 'pj' : 'pf';
+      setPersonType(type);
+      setName(account.name);
+      setValues({
+        taxId: account.tax_id ? formatTaxId(type, account.tax_id) : '',
+        legalName: account.legal_name ?? '',
+        tradeName: '',
+      });
+      setErrors({});
+      setContact(contactFromAccount(account));
+      setContactErrors({});
+    }
+  }
 
   const trimmedName = name.trim();
   const nameError =

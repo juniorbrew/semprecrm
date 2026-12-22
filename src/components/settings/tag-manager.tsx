@@ -50,33 +50,35 @@ export function TagManager() {
   const [newTagName, setNewTagName] = useState('');
   const [selectedColor, setSelectedColor] = useState(PRESET_COLORS[3].value);
 
+  // Without a signed-in user there is nothing to load.
+  const showLoading = loading && (authLoading || !!user);
+
   useEffect(() => {
-    if (authLoading) return;
-    if (!user) {
-      setLoading(false);
-      return;
-    }
+    if (authLoading || !user) return;
     fetchTags(user.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, user?.id]);
 
-  async function fetchTags(userId: string) {
-    try {
-      setLoading(true);
-      const { data, error } = await supabase
+  // Callers that refetch over a list already on screen flag `loading` first.
+  function fetchTags(userId: string) {
+    return Promise.resolve(
+      supabase
         .from('tags')
         .select('*')
         .eq('user_id', userId)
-        .order('created_at', { ascending: true });
-
-      if (error) throw error;
-      setTags(data || []);
-    } catch (err) {
-      console.error('Failed to fetch tags:', err);
-      toast.error('Failed to load tags');
-    } finally {
-      setLoading(false);
-    }
+        .order('created_at', { ascending: true }),
+    )
+      .then(({ data, error }) => {
+        if (error) throw error;
+        setTags(data || []);
+      })
+      .catch((err) => {
+        console.error('Failed to fetch tags:', err);
+        toast.error('Failed to load tags');
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   }
 
   async function handleCreate() {
@@ -106,6 +108,7 @@ export function TagManager() {
       toast.success('Tag created');
       setNewTagName('');
       setSelectedColor(PRESET_COLORS[3].value);
+      setLoading(true);
       await fetchTags(user.id);
     } catch (err) {
       console.error('Create error:', err);
@@ -149,7 +152,7 @@ export function TagManager() {
       title="Etiquetas"
       description="Colour-coded labels for grouping and filtering contacts."
     >
-        {loading ? (
+        {showLoading ? (
           <div className="flex items-center justify-center py-8">
             <Loader2 className="size-5 animate-spin text-muted-foreground" />
           </div>

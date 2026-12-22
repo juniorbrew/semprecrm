@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { ArrowRight, Clock, Radar, Snowflake, UserX } from 'lucide-react'
 
@@ -58,28 +58,27 @@ export function RadarCard({ refreshToken = 0 }: RadarCardProps) {
   const [rows, setRows] = useState<RadarConversation[] | null>(null)
   const [now, setNow] = useState(() => Date.now())
 
-  const load = useCallback(async () => {
-    if (!accountId) return
-    try {
-      const { data, error } = await createClient()
-        .from('conversations')
-        .select('status, assigned_agent_id, last_customer_message_at, last_agent_message_at')
-        .eq('account_id', accountId)
-        .neq('status', 'closed')
-        // Snoozed ones are parked, not live work (same as the inbox chips, 079).
-        .is('snoozed_until', null)
-      if (error) throw error
-      setRows((data ?? []) as RadarConversation[])
-      setNow(Date.now())
-    } catch (err) {
-      console.error('[dashboard] radar failed:', err)
-      setRows([])
-    }
-  }, [accountId])
-
   useEffect(() => {
-    void load()
-  }, [load, refreshToken])
+    if (!accountId) return
+    async function load(id: string) {
+      try {
+        const { data, error } = await createClient()
+          .from('conversations')
+          .select('status, assigned_agent_id, last_customer_message_at, last_agent_message_at')
+          .eq('account_id', id)
+          .neq('status', 'closed')
+          // Snoozed ones are parked, not live work (same as the inbox chips, 079).
+          .is('snoozed_until', null)
+        if (error) throw error
+        setRows((data ?? []) as RadarConversation[])
+        setNow(Date.now())
+      } catch (err) {
+        console.error('[dashboard] radar failed:', err)
+        setRows([])
+      }
+    }
+    void load(accountId)
+  }, [accountId, refreshToken])
 
   // The buckets are time-based; tick every minute so a conversation that
   // just crossed the SLA shows up without a refetch.

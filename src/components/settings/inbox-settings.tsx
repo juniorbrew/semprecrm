@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useMemo, useState, type KeyboardEvent } from "react";
 import { toast } from "sonner";
 import { Loader2, X } from "lucide-react";
 
@@ -62,7 +62,9 @@ export function InboxSettings() {
 
   // Re-seed the form when the account row (re)loads — e.g. after another
   // admin saved, or on first render before the profile resolved.
-  useEffect(() => {
+  const [seededPreferences, setSeededPreferences] = useState(preferences);
+  if (seededPreferences !== preferences) {
+    setSeededPreferences(preferences);
     setSla(String(preferences.inbox_sla_minutes));
     setCooling(String(preferences.cooling_hours));
     setKeywords(preferences.opt_out_keywords);
@@ -73,7 +75,7 @@ export function InboxSettings() {
     setUnassignedPushTo(preferences.unassigned_push_to);
     setUnassignedMinutes(String(preferences.unassigned_alert_minutes));
     setShowAgentName(preferences.show_agent_name);
-  }, [preferences]);
+  }
 
   const slaNum = Number(sla);
   const coolingNum = Number(cooling);

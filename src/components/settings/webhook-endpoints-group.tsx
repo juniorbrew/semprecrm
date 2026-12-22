@@ -95,16 +95,20 @@ export function WebhookEndpointsGroup() {
   const [toDelete, setToDelete] = useState<Endpoint | null>(null);
   const { copied, copy } = useCopy();
 
-  const load = useCallback(async () => {
-    try {
-      const res = await apiJson<{ endpoints: Endpoint[] }>('/api/webhooks/endpoints');
-      setEndpoints(res.endpoints);
-    } catch (err) {
-      toast.error(t(err instanceof Error ? err.message : 'Failed to load webhook endpoints'));
-    } finally {
-      setLoading(false);
-    }
-  }, [t]);
+  const load = useCallback(
+    () =>
+      apiJson<{ endpoints: Endpoint[] }>('/api/webhooks/endpoints')
+        .then((res) => {
+          setEndpoints(res.endpoints);
+        })
+        .catch((err) => {
+          toast.error(t(err instanceof Error ? err.message : 'Failed to load webhook endpoints'));
+        })
+        .finally(() => {
+          setLoading(false);
+        }),
+    [t],
+  );
 
   useEffect(() => {
     void load();
@@ -392,27 +396,35 @@ function EndpointDetail({
   const [detail, setDetail] = useState<{ payload: unknown; attempts: Attempt[] } | null>(null);
 
   const loadLog = useCallback(
-    async (before?: string) => {
-      try {
-        const q = new URLSearchParams();
-        if (filter !== 'all') q.set('status', filter);
-        if (before) q.set('before', before);
-        const res = await apiJson<{ deliveries: Delivery[]; has_more: boolean }>(
-          `/api/webhooks/endpoints/${endpoint.id}/deliveries?${q}`,
-        );
-        setDeliveries((cur) => (before ? [...cur, ...res.deliveries] : res.deliveries));
-        setHasMore(res.has_more);
-      } catch (err) {
-        toast.error(t(err instanceof Error ? err.message : 'Failed to load deliveries'));
-      } finally {
-        setLogLoading(false);
-      }
+    (before?: string) => {
+      const q = new URLSearchParams();
+      if (filter !== 'all') q.set('status', filter);
+      if (before) q.set('before', before);
+      return apiJson<{ deliveries: Delivery[]; has_more: boolean }>(
+        `/api/webhooks/endpoints/${endpoint.id}/deliveries?${q}`,
+      )
+        .then((res) => {
+          setDeliveries((cur) => (before ? [...cur, ...res.deliveries] : res.deliveries));
+          setHasMore(res.has_more);
+        })
+        .catch((err) => {
+          toast.error(t(err instanceof Error ? err.message : 'Failed to load deliveries'));
+        })
+        .finally(() => {
+          setLogLoading(false);
+        });
     },
     [endpoint.id, filter, t],
   );
 
-  useEffect(() => {
+  // Another endpoint or filter starts in the loading state; the effect fetches it.
+  const logKey = `${endpoint.id}|${filter}`;
+  const [seenLogKey, setSeenLogKey] = useState(logKey);
+  if (seenLogKey !== logKey) {
+    setSeenLogKey(logKey);
     setLogLoading(true);
+  }
+  useEffect(() => {
     void loadLog();
   }, [loadLog]);
 

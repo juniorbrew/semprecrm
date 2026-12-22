@@ -44,14 +44,17 @@ export function ScheduledOverview({ onOpenConversation, now = () => new Date() }
   const [mine, setMine] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const body = await call("/api/inbox/scheduled");
-      setItems((body.items as ScheduledItem[]) ?? []);
-    } catch {
-      /* keep what is shown; the next poll retries */
-    }
-  }, []);
+  const load = useCallback(
+    () =>
+      call("/api/inbox/scheduled")
+        .then((body) => {
+          setItems((body.items as ScheduledItem[]) ?? []);
+        })
+        .catch(() => {
+          /* keep what is shown; the next poll retries */
+        }),
+    [],
+  );
 
   useEffect(() => {
     void load();

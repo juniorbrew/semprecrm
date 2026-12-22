@@ -300,35 +300,40 @@ export function AuditLogSettings() {
     [action, actor, period],
   );
 
+  // Callers flag `loading` / `loadingMore` (and clear `error`) before asking for a page.
   const load = useCallback(
-    async (cursor: string | null) => {
-      if (cursor) setLoadingMore(true);
-      else setLoading(true);
-      setError(null);
-      try {
-        const res = await fetch(buildUrl(cursor), { cache: 'no-store' });
-        const body = (await res.json().catch(() => null)) as
-          | { entries?: AuditLogRow[]; nextCursor?: string | null; error?: string }
-          | null;
-        if (!res.ok) throw new Error(body?.error ?? `${t('Request failed')} (HTTP ${res.status})`);
-        const page = body?.entries ?? [];
-        setEntries((prev) => (cursor ? [...prev, ...page] : page));
-        setNextCursor(body?.nextCursor ?? null);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setLoading(false);
-        setLoadingMore(false);
-      }
-    },
+    (cursor: string | null) =>
+      fetch(buildUrl(cursor), { cache: 'no-store' })
+        .then(async (res) => {
+          const body = (await res.json().catch(() => null)) as
+            | { entries?: AuditLogRow[]; nextCursor?: string | null; error?: string }
+            | null;
+          if (!res.ok) throw new Error(body?.error ?? `${t('Request failed')} (HTTP ${res.status})`);
+          const page = body?.entries ?? [];
+          setEntries((prev) => (cursor ? [...prev, ...page] : page));
+          setNextCursor(body?.nextCursor ?? null);
+        })
+        .catch((err) => {
+          setError(err instanceof Error ? err.message : String(err));
+        })
+        .finally(() => {
+          setLoading(false);
+          setLoadingMore(false);
+        }),
     [buildUrl, t],
   );
 
   useEffect(() => {
     if (profileLoading || !canManageMembers) return;
-    setExpanded(new Set());
     void load(null);
   }, [load, profileLoading, canManageMembers]);
+
+  // A new filter shows the loading state at once; the effect above refetches.
+  const startFirstPage = () => {
+    setExpanded(new Set());
+    setLoading(true);
+    setError(null);
+  };
 
   function toggle(id: string) {
     setExpanded((prev) => {
@@ -363,7 +368,11 @@ export function AuditLogSettings() {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => void load(null)}
+            onClick={() => {
+              setLoading(true);
+              setError(null);
+              void load(null);
+            }}
             disabled={loading}
             className="gap-1.5"
           >
@@ -385,7 +394,10 @@ export function AuditLogSettings() {
             aria-label={t('Action')}
             className={SELECT_CLASS}
             value={action}
-            onChange={(e) => setAction(e.target.value)}
+            onChange={(e) => {
+              startFirstPage();
+              setAction(e.target.value);
+            }}
           >
             <option value="">{t('All actions')}</option>
             {AUDIT_ACTION_LIST.map((a) => (
@@ -401,7 +413,10 @@ export function AuditLogSettings() {
             aria-label={t('Member')}
             className={SELECT_CLASS}
             value={actor}
-            onChange={(e) => setActor(e.target.value)}
+            onChange={(e) => {
+              startFirstPage();
+              setActor(e.target.value);
+            }}
           >
             <option value="">{t('All members')}</option>
             {members.map((m) => (
@@ -417,7 +432,10 @@ export function AuditLogSettings() {
             aria-label={t('Period')}
             className={SELECT_CLASS}
             value={period}
-            onChange={(e) => setPeriod(e.target.value as Period)}
+            onChange={(e) => {
+              startFirstPage();
+              setPeriod(e.target.value as Period);
+            }}
           >
             {PERIODS.map((p) => (
               <option key={p.value} value={p.value}>
@@ -431,6 +449,7 @@ export function AuditLogSettings() {
             type="button"
             className="rounded-sm text-xs text-primary underline-offset-2 hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
             onClick={() => {
+              startFirstPage();
               setAction('');
               setActor('');
               setPeriod('all');
@@ -563,7 +582,11 @@ export function AuditLogSettings() {
               variant="ghost"
               size="sm"
               disabled={loadingMore}
-              onClick={() => void load(nextCursor)}
+              onClick={() => {
+                setLoadingMore(true);
+                setError(null);
+                void load(nextCursor);
+              }}
               className="gap-1.5"
             >
               {loadingMore ? <Loader2 className="size-3.5 animate-spin" /> : null}

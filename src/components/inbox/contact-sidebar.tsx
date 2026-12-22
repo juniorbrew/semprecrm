@@ -276,6 +276,11 @@ export function ContactSidebar({
   onContactChanged,
 }: ContactSidebarProps) {
   const { user, profile, accountId } = useAuth();
+  // Plain values for the callbacks below (the compiler tracks the objects they come from).
+  const userId = user?.id;
+  const userEmail = user?.email;
+  const profileName = profile?.full_name;
+  const contactId = contact?.id ?? null;
   const { language, t } = useLanguage();
   const copy = PANEL_COPY[language] ?? PANEL_COPY["pt-BR"];
   // Admin+ can define fields (custom_fields RLS); agent+ can write values,
@@ -294,41 +299,44 @@ export function ContactSidebar({
   // "Reativar" reflects at once, before the parent refetches the contact.
   const [optedOutAt, setOptedOutAt] = useState<string | null>(contact?.opted_out_at ?? null);
   const [reactivating, setReactivating] = useState(false);
-  useEffect(() => {
+  const optOutKey = `${contact?.id}|${contact?.opted_out_at}`;
+  const [prevOptOutKey, setPrevOptOutKey] = useState(optOutKey);
+  if (prevOptOutKey !== optOutKey) {
+    setPrevOptOutKey(optOutKey);
     setOptedOutAt(contact?.opted_out_at ?? null);
-  }, [contact?.id, contact?.opted_out_at]);
+  }
 
   // LGPD (migration 035): after a consent change or anonymisation the
   // row is re-read so the badge / blocked composer reflect at once.
   const handlePrivacyChanged = useCallback(async () => {
-    if (!contact?.id) return;
+    if (!contactId) return;
     const supabase = createClient();
     const { data } = await supabase
       .from("contacts")
       .select("*")
-      .eq("id", contact.id)
+      .eq("id", contactId)
       .maybeSingle();
     if (data) onContactChanged?.(data as Contact);
-  }, [contact?.id, onContactChanged]);
+  }, [contactId, onContactChanged]);
 
   const handleReactivate = useCallback(async () => {
-    if (!contact?.id || !accountId || !user?.id || reactivating) return;
+    if (!contactId || !accountId || !userId || reactivating) return;
     setReactivating(true);
     const supabase = createClient();
     try {
       const { error } = await supabase
         .from("contacts")
         .update({ opted_out_at: null, updated_at: new Date().toISOString() })
-        .eq("id", contact.id);
+        .eq("id", contactId);
       if (error) throw error;
       setOptedOutAt(null);
       if (conversationId) {
         await insertConversationEvent(supabase, {
           account_id: accountId,
           conversation_id: conversationId,
-          actor_user_id: user.id,
+          actor_user_id: userId,
           event_type: "contact_opted_in",
-          payload: { actor_name: profile?.full_name ?? undefined },
+          payload: { actor_name: profileName ?? undefined },
         });
       }
       toast.success(copy.reactivated);
@@ -338,7 +346,7 @@ export function ContactSidebar({
     } finally {
       setReactivating(false);
     }
-  }, [contact?.id, accountId, user?.id, reactivating, conversationId, profile?.full_name, copy]);
+  }, [contactId, accountId, userId, reactivating, conversationId, profileName, copy]);
   const [deals, setDeals] = useState<Deal[]>([]);
   const [notes, setNotes] = useState<ContactNote[]>([]);
   const [contactTags, setContactTags] = useState<ContactTag[]>([]);
@@ -374,7 +382,6 @@ export function ContactSidebar({
   // "Nova tarefa" shortcut: the full task drawer, contact locked.
   const [newTaskOpen, setNewTaskOpen] = useState(false);
 
-  const contactId = contact?.id ?? null;
   const linkedTasks = useLinkedTasks({ contactId, enabled: tasksEnabled });
 
   // "Situação" / "Conversas anteriores": names for the ids on the rows.
@@ -407,74 +414,73 @@ export function ContactSidebar({
     [previous, csatMap, contact?.created_at],
   );
 
-  const fetchContactData = useCallback(async () => {
-    if (!contactId) return;
-    const supabase = createClient();
-
-    const [dealsRes, notesRes, tagsRes, allTagsRes, fieldsRes, valuesRes, convs, usageRes, csat] =
-      await Promise.all([
-        supabase
-          .from("deals")
-          .select("*, stage:pipeline_stages(*)")
-          .eq("contact_id", contactId)
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("contact_notes")
-          .select("*")
-          .eq("contact_id", contactId)
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("contact_tags")
-          .select("id, tag_id, tags(*)")
-          .eq("contact_id", contactId),
-        supabase.from("tags").select("*").order("name"),
-        supabase.from("custom_fields").select("*").order("field_name"),
-        supabase
-          .from("contact_custom_values")
-          .select("*")
-          .eq("contact_id", contactId),
-        listConversationsByContact(supabase, contactId),
-        supabase.rpc("account_tag_usage"),
-        listCsatAnswersByContact(supabase, contactId),
-      ]);
-
-    if (dealsRes.data) setDeals(dealsRes.data as Deal[]);
-    if (notesRes.data) setNotes(notesRes.data as ContactNote[]);
-    if (tagsRes.data) {
-      const mapped = tagsRes.data
-        .filter((ct: Record<string, unknown>) => ct.tags)
-        .map((ct: Record<string, unknown>) => ({
-          ...(ct.tags as Tag),
-          contact_tag_id: ct.id as string,
-        }));
-      setContactTags(mapped);
-    }
-    if (allTagsRes.data) setAllTags(allTagsRes.data as Tag[]);
-    if (fieldsRes.data) setCustomFields(fieldsRes.data as CustomField[]);
-    if (valuesRes.data) {
-      const map: Record<string, string> = {};
-      for (const v of valuesRes.data as ContactCustomValue[]) {
-        map[v.custom_field_id] = v.value ?? "";
-      }
-      setCustomValues(map);
-    }
-    if (usageRes.data) {
-      const usage: Record<string, number> = {};
-      for (const row of usageRes.data as { tag_id: string; uses: number | string }[]) {
-        usage[row.tag_id] = Number(row.uses);
-      }
-      setTagUsage(usage);
-    }
-    setPrevious(convs);
-    setCsatAnswers(csat);
-    setLoadedFor(contactId);
-  }, [contactId]);
-
   // Load on contact change; all setState calls happen inside the async
   // Supabase callbacks, not synchronously in the effect body.
   useEffect(() => {
-    void fetchContactData();
-  }, [fetchContactData]);
+    if (!contactId) return;
+    async function fetchContactData(contactId: string) {
+      const supabase = createClient();
+
+      const [dealsRes, notesRes, tagsRes, allTagsRes, fieldsRes, valuesRes, convs, usageRes, csat] =
+        await Promise.all([
+          supabase
+            .from("deals")
+            .select("*, stage:pipeline_stages(*)")
+            .eq("contact_id", contactId)
+            .order("created_at", { ascending: false }),
+          supabase
+            .from("contact_notes")
+            .select("*")
+            .eq("contact_id", contactId)
+            .order("created_at", { ascending: false }),
+          supabase
+            .from("contact_tags")
+            .select("id, tag_id, tags(*)")
+            .eq("contact_id", contactId),
+          supabase.from("tags").select("*").order("name"),
+          supabase.from("custom_fields").select("*").order("field_name"),
+          supabase
+            .from("contact_custom_values")
+            .select("*")
+            .eq("contact_id", contactId),
+          listConversationsByContact(supabase, contactId),
+          supabase.rpc("account_tag_usage"),
+          listCsatAnswersByContact(supabase, contactId),
+        ]);
+
+      if (dealsRes.data) setDeals(dealsRes.data as Deal[]);
+      if (notesRes.data) setNotes(notesRes.data as ContactNote[]);
+      if (tagsRes.data) {
+        const mapped = tagsRes.data
+          .filter((ct: Record<string, unknown>) => ct.tags)
+          .map((ct: Record<string, unknown>) => ({
+            ...(ct.tags as Tag),
+            contact_tag_id: ct.id as string,
+          }));
+        setContactTags(mapped);
+      }
+      if (allTagsRes.data) setAllTags(allTagsRes.data as Tag[]);
+      if (fieldsRes.data) setCustomFields(fieldsRes.data as CustomField[]);
+      if (valuesRes.data) {
+        const map: Record<string, string> = {};
+        for (const v of valuesRes.data as ContactCustomValue[]) {
+          map[v.custom_field_id] = v.value ?? "";
+        }
+        setCustomValues(map);
+      }
+      if (usageRes.data) {
+        const usage: Record<string, number> = {};
+        for (const row of usageRes.data as { tag_id: string; uses: number | string }[]) {
+          usage[row.tag_id] = Number(row.uses);
+        }
+        setTagUsage(usage);
+      }
+      setPrevious(convs);
+      setCsatAnswers(csat);
+      setLoadedFor(contactId);
+    }
+    void fetchContactData(contactId);
+  }, [contactId]);
 
   // Notes added from the composer's "Nota interna" tab show up here too.
   useEffect(() => {
@@ -510,13 +516,13 @@ export function ContactSidebar({
       setTagBusy(tag.id);
       const supabase = createClient();
       const existing = contactTags.find((t) => t.id === tag.id);
-      const actor = profile?.full_name || user?.email || undefined;
+      const actor = profileName || userEmail || undefined;
       const logLabelEvent = (event_type: "label_added" | "label_removed") => {
         if (!conversationId || !accountId) return;
         void insertConversationEvent(supabase, {
           account_id: accountId,
           conversation_id: conversationId,
-          actor_user_id: user?.id ?? null,
+          actor_user_id: userId ?? null,
           event_type,
           payload: { actor_name: actor, tag_id: tag.id, tag_name: tag.name },
         }).then(() => setActivityVersion((v) => v + 1));
@@ -558,9 +564,9 @@ export function ContactSidebar({
       contactTags,
       conversationId,
       accountId,
-      profile?.full_name,
-      user?.email,
-      user?.id,
+      profileName,
+      userEmail,
+      userId,
       copy,
     ],
   );
@@ -568,7 +574,7 @@ export function ContactSidebar({
   /** Create a tag inline (same palette as Settings › Tags) and attach it. */
   const createAndAttachTag = useCallback(async (rawName: string, colorChoice?: string) => {
     const name = rawName.trim();
-    if (!name || creatingTag || !accountId || !user?.id) return;
+    if (!name || creatingTag || !accountId || !userId) return;
     const duplicate = allTags.find((t) => t.name.toLowerCase() === name.toLowerCase());
     if (duplicate) {
       if (!contactTags.some((t) => t.id === duplicate.id)) void toggleTag(duplicate);
@@ -580,7 +586,7 @@ export function ContactSidebar({
     try {
       const { data, error } = await supabase
         .from("tags")
-        .insert({ user_id: user.id, account_id: accountId, name, color })
+        .insert({ user_id: userId, account_id: accountId, name, color })
         .select("*")
         .single();
       if (error || !data) throw error ?? new Error("insert failed");
@@ -593,7 +599,7 @@ export function ContactSidebar({
     } finally {
       setCreatingTag(false);
     }
-  }, [creatingTag, accountId, user?.id, allTags, contactTags, toggleTag, copy.tagCreateFailed]);
+  }, [creatingTag, accountId, userId, allTags, contactTags, toggleTag, copy.tagCreateFailed]);
 
   const refreshDeals = useCallback(async () => {
     if (!contactId) return;
@@ -662,7 +668,7 @@ export function ContactSidebar({
           userId: user.id,
           text,
           conversationId,
-          actorName: profile?.full_name || user.email || undefined,
+          actorName: profileName || user.email || undefined,
         });
         setNotes((prev) => [note, ...prev]);
         setNoteComposerOpen(false);
@@ -673,7 +679,7 @@ export function ContactSidebar({
         throw err;
       }
     },
-    [contactId, accountId, user, conversationId, profile?.full_name, t],
+    [contactId, accountId, user, conversationId, profileName, t],
   );
 
   const handleFieldCreated = useCallback((field: CustomField) => {

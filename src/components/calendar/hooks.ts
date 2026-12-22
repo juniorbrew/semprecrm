@@ -117,23 +117,25 @@ export function useLinkedEvents(opts: UseLinkedEventsOptions): LinkedEventsState
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [loading, setLoading] = useState(active);
 
-  const refresh = useCallback(async () => {
-    if (!active) return;
-    try {
-      const rows = await listLinkedEvents(createClient(), {
-        contactId,
-        conversationId,
-        dealId,
-        taskId,
-        chatThreadId,
-        limit,
+  const refresh = useCallback(() => {
+    if (!active) return Promise.resolve();
+    return listLinkedEvents(createClient(), {
+      contactId,
+      conversationId,
+      dealId,
+      taskId,
+      chatThreadId,
+      limit,
+    })
+      .then((rows) => {
+        setEvents(rows);
+      })
+      .catch((err) => {
+        console.error("[calendar] linked list:", err);
+      })
+      .finally(() => {
+        setLoading(false);
       });
-      setEvents(rows);
-    } catch (err) {
-      console.error("[calendar] linked list:", err);
-    } finally {
-      setLoading(false);
-    }
   }, [active, contactId, conversationId, dealId, taskId, chatThreadId, limit]);
 
   useEffect(() => {

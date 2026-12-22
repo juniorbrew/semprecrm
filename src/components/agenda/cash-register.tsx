@@ -58,36 +58,45 @@ export function CashRegister() {
     setMoneyError(false);
   };
 
-  const load = useCallback(async (d?: string) => {
-    const mine = ++seq.current;
+  const fetchDay = useCallback(
+    (d?: string) => {
+      const mine = ++seq.current;
+      return agendaFetch<Answer>(`/api/agenda/caixa${d ? `?day=${d}` : ""}`)
+        .then((res) => {
+          if (mine !== seq.current) return;
+          if (res.summary.day !== dayRef.current) {
+            // A different day: what was typed for the other day does not carry over.
+            setOpening("");
+            setCounted("");
+            setNote("");
+            setMoneyError(false);
+          }
+          dayRef.current = res.summary.day;
+          setData(res);
+          setDay(res.summary.day);
+          setConfirmReopen(false);
+        })
+        .catch((err) => {
+          if (mine !== seq.current) return;
+          setFailed(true);
+          toast.error(err instanceof Error ? err.message : t("Could not load. Try again."));
+        })
+        .finally(() => {
+          if (mine === seq.current) setLoading(false);
+        });
+    },
+    [t],
+  );
+  // Asking for a day shows the loading state first (the first load starts in it).
+  const load = (d?: string) => {
     setLoading(true);
     setFailed(false);
-    try {
-      const res = await agendaFetch<Answer>(`/api/agenda/caixa${d ? `?day=${d}` : ""}`);
-      if (mine !== seq.current) return;
-      if (res.summary.day !== dayRef.current) {
-        // A different day: what was typed for the other day does not carry over.
-        setOpening("");
-        setCounted("");
-        setNote("");
-        setMoneyError(false);
-      }
-      dayRef.current = res.summary.day;
-      setData(res);
-      setDay(res.summary.day);
-      setConfirmReopen(false);
-    } catch (err) {
-      if (mine !== seq.current) return;
-      setFailed(true);
-      toast.error(err instanceof Error ? err.message : t("Could not load. Try again."));
-    } finally {
-      if (mine === seq.current) setLoading(false);
-    }
-  }, [t]);
+    return fetchDay(d);
+  };
 
   useEffect(() => {
-    if (isAdmin) void load();
-  }, [isAdmin, load]);
+    if (isAdmin) void fetchDay();
+  }, [isAdmin, fetchDay]);
 
   // No "only admins" flash while the profile is still loading.
   if (profileLoading) return <Loader2 className="m-6 size-4 animate-spin text-muted-foreground" aria-hidden="true" />;

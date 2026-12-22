@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Download, Loader2, ShieldCheck, UserX } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -78,9 +78,12 @@ export function ContactPrivacySection({
   const [confirm, setConfirm] = useState('');
   const [anonymizing, setAnonymizing] = useState(false);
 
-  useEffect(() => {
+  const consentKey = `${contact.id}|${contact.consent_status}`;
+  const [seededConsentKey, setSeededConsentKey] = useState(consentKey);
+  if (seededConsentKey !== consentKey) {
+    setSeededConsentKey(consentKey);
     setConsent(contact.consent_status ?? 'unknown');
-  }, [contact.id, contact.consent_status]);
+  }
 
   const expectedName = (contact.name?.trim() || contact.phone || '').trim();
 

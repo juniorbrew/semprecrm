@@ -65,12 +65,23 @@ export function TeamMetrics({ refreshToken = 0 }: TeamMetricsProps) {
   const [sortKey, setSortKey] = useState<TeamSortKey>('handled')
   const [sortDir, setSortDir] = useState<SortDirection>('desc')
 
-  const load = useCallback(
-    async (p: TeamPeriod, invalidate: boolean) => {
-      if (!accountId) return
+  // What the load effect fetches next; `invalidate` drops the other cached
+  // buckets, which would be stale relative to it.
+  const [request, setRequest] = useState<{ p: TeamPeriod; invalidate: boolean }>({ p: 30, invalidate: true })
+  // Refresh button: reload the current period.
+  const [prevToken, setPrevToken] = useState(refreshToken)
+  if (prevToken !== refreshToken) {
+    setPrevToken(refreshToken)
+    setRequest({ p: period, invalidate: true })
+  }
+
+  useEffect(() => {
+    if (!accountId) return
+    const { p, invalidate } = request
+    async function load(id: string) {
       setLoading(true)
       try {
-        const result = await loadTeamMetrics(createClient(), accountId, p)
+        const result = await loadTeamMetrics(createClient(), id, p)
         setData((prev) =>
           invalidate ? { 7: null, 30: null, 90: null, [p]: result } : { ...prev, [p]: result },
         )
@@ -80,23 +91,16 @@ export function TeamMetrics({ refreshToken = 0 }: TeamMetricsProps) {
       } finally {
         setLoading(false)
       }
-    },
-    [accountId],
-  )
-
-  // Mount + refresh button: (re)load the current period and drop the
-  // other cached buckets, which would be stale relative to it.
-  useEffect(() => {
-    void load(period, true)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- period switches load on their own
-  }, [load, refreshToken])
+    }
+    void load(accountId)
+  }, [accountId, request])
 
   const handlePeriod = useCallback(
     (p: TeamPeriod) => {
       setPeriod(p)
-      if (data[p] === null) void load(p, false)
+      if (data[p] === null) setRequest({ p, invalidate: false })
     },
-    [data, load],
+    [data],
   )
 
   const handleSort = useCallback(

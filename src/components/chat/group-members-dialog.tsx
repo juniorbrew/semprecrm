@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Loader2, Search, Users } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -62,14 +62,16 @@ export function GroupMembersDialog({
   const [busy, setBusy] = useState(false);
 
   // Fresh form each time it opens.
-  useEffect(() => {
+  const [seededOpen, setSeededOpen] = useState(open);
+  if (seededOpen !== open) {
+    setSeededOpen(open);
     if (open) {
       setTitle("");
       setQuery("");
       setSelected(new Set());
       setBusy(false);
     }
-  }, [open]);
+  }
 
   const candidates = useMemo(() => {
     const excluded = new Set(excludeIds);

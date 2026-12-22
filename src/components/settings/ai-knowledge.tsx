@@ -78,21 +78,31 @@ function KbHistoryDialog({
     [language],
   );
 
-  const load = useCallback(async (id: string) => {
-    setFailed(false);
-    try {
-      const res = await fetch(`/api/ai/knowledge/${id}/versions`, { cache: "no-store" });
-      if (!res.ok) throw await apiError(res);
-      setVersions(((await res.json()) as { versions: KbVersion[] }).versions);
-    } catch (err) {
-      console.error("[ai-knowledge] history failed:", err);
-      setFailed(true);
-    }
-  }, []);
+  const load = useCallback(
+    (id: string) =>
+      fetch(`/api/ai/knowledge/${id}/versions`, { cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) throw await apiError(res);
+          const body = (await res.json()) as { versions: KbVersion[] };
+          setFailed(false);
+          setVersions(body.versions);
+        })
+        .catch((err) => {
+          console.error("[ai-knowledge] history failed:", err);
+          setFailed(true);
+        }),
+    [],
+  );
 
-  useEffect(() => {
+  // Another item = another history.
+  const [prevItem, setPrevItem] = useState(item);
+  if (prevItem !== item) {
+    setPrevItem(item);
     setVersions(null);
     setPreview(null);
+    setFailed(false);
+  }
+  useEffect(() => {
     if (item) void load(item.id);
   }, [item, load]);
 
@@ -270,17 +280,21 @@ export function AiKnowledge() {
   );
   const visibleItems = categoryFilter ? (items ?? []).filter((i) => i.category === categoryFilter) : (items ?? []);
 
-  const load = useCallback(async () => {
-    setLoadError(false);
-    try {
-      const res = await fetch("/api/ai/knowledge", { cache: "no-store" });
-      if (!res.ok) throw await apiError(res);
-      setItems(((await res.json()) as { items: KbItemSummary[] }).items);
-    } catch (err) {
-      console.error("[ai-knowledge] load failed:", err);
-      setLoadError(true);
-    }
-  }, []);
+  const load = useCallback(
+    () =>
+      fetch("/api/ai/knowledge", { cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) throw await apiError(res);
+          const body = (await res.json()) as { items: KbItemSummary[] };
+          setLoadError(false);
+          setItems(body.items);
+        })
+        .catch((err) => {
+          console.error("[ai-knowledge] load failed:", err);
+          setLoadError(true);
+        }),
+    [],
+  );
 
   useEffect(() => {
     void load();
@@ -470,7 +484,10 @@ export function AiKnowledge() {
       {loadError ? (
         <div className="flex items-center gap-3 text-sm text-muted-foreground">
           {t("Could not load the knowledge base")}
-          <Button size="sm" variant="outline" onClick={() => void load()}>
+          <Button size="sm" variant="outline" onClick={() => {
+              setLoadError(false);
+              void load();
+            }}>
             {t("Try again")}
           </Button>
         </div>
