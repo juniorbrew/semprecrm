@@ -31,6 +31,7 @@ import {
 import { EMPTY_ADDRESS, validateAccountContact, type ContactErrors } from '@/lib/br/lookup';
 import { SettingsGroup } from './settings-group';
 import { SettingsPanelHead } from './settings-panel-head';
+import { useUnsavedChanges } from '@/lib/unsaved-changes';
 
 /** Wire keys from PATCH /api/account → field names used by the shared inputs. */
 const WIRE_TO_FIELD: Record<string, keyof RegistrationErrors> = {
@@ -101,6 +102,7 @@ export function CompanySettings() {
       trimmedName !== account.name ||
       formatTaxId(personType, values.taxId) !== savedTaxId ||
       (personType === 'pj' && values.legalName.trim() !== (account.legal_name ?? '')));
+  useUnsavedChanges(dirty);
 
   async function save() {
     if (!account || nameError) return;

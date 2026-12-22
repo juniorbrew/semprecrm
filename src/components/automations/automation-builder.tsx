@@ -87,6 +87,7 @@ import {
 } from "@/lib/automations/frequency"
 import type { Language } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { useUnsavedChanges } from "@/lib/unsaved-changes"
 
 // ------------------------------------------------------------
 // Types (builder-local — mirror the flattened rows we POST)
@@ -1152,6 +1153,7 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
     () => JSON.stringify(state) !== JSON.stringify(baseline),
     [state, baseline],
   )
+  useUnsavedChanges(dirty)
 
   function patchTop<K extends keyof BuilderInitial>(key: K, value: BuilderInitial[K]) {
     setState((s) => ({ ...s, [key]: value }))

@@ -20,6 +20,7 @@ import {
 import { StatusDot } from './settings-chip';
 import { SettingsGroup } from './settings-group';
 import { SettingsPanelHead } from './settings-panel-head';
+import { useUnsavedChanges } from '@/lib/unsaved-changes';
 
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const ALLOWED_MIME = new Set([
@@ -210,6 +211,7 @@ export function ProfileForm() {
       email.trim().toLowerCase() !== (profile.email ?? '').toLowerCase() ||
       pendingAvatar !== null ||
       removeAvatar);
+  useUnsavedChanges(dirty);
 
   const joined = user?.created_at
     ? new Date(user.created_at).toLocaleDateString(language, {
