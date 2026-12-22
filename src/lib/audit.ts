@@ -73,6 +73,7 @@ export const AUDIT_ACTIONS = {
   BOOKING_DEPOSIT_REFUND_FAILED: 'booking.deposit_refund_failed',
   BOOKING_PACKAGE_SOLD: 'booking.package_sold',
   BOOKING_PACKAGE_CANCELLED: 'booking.package_cancelled',
+  BOOKING_CONTACT_SIGNED_OUT: 'booking.contact_signed_out',
 } as const
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[keyof typeof AUDIT_ACTIONS]
@@ -142,6 +143,7 @@ export const AUDIT_ACTION_LABELS: Record<Language, Record<AuditAction, string>> 
     'booking.deposit_refund_failed': 'Estorno do sinal não concluído: devolver manualmente',
     'booking.package_sold': 'Pacote de sessões vendido no balcão',
     'booking.package_cancelled': 'Pacote de sessões cancelado',
+    'booking.contact_signed_out': 'Cliente desconectado da página de agendamento',
   },
   'en-US': {
     'member.invited': 'Member invited',
@@ -196,6 +198,7 @@ export const AUDIT_ACTION_LABELS: Record<Language, Record<AuditAction, string>> 
     'booking.deposit_refund_failed': 'Deposit refund not completed: refund it manually',
     'booking.package_sold': 'Session package sold at the counter',
     'booking.package_cancelled': 'Session package cancelled',
+    'booking.contact_signed_out': 'Customer signed out of the booking page',
   },
 }
 

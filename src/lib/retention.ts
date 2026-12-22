@@ -11,6 +11,7 @@
 //   ai_handoffs.last_customer_words          nulled after 180 days
 //   lead_source_events                       older than 90 days (spec §2)
 //   audit_log                                older than AUDIT_RETENTION_DAYS
+//   booking_phone_checks                     expired over 1 h ago (the typed phone + name)
 //
 // Out of scope: orphaned chat-media objects (no reliable owner link).
 // ============================================================
@@ -66,6 +67,11 @@ export const PURGES: Purge[] = [
   {
     table: 'audit_log',
     due: (db, now) => db.from('audit_log').select('id').lt('created_at', ago(now, AUDIT_RETENTION_DAYS)),
+  },
+  {
+    table: 'booking_phone_checks',
+    // 1 h grace: a check confirmed just before expiry is still picked up by the page's late poll.
+    due: (db, now) => db.from('booking_phone_checks').select('id').lt('expires_at', new Date(now.getTime() - 3_600_000).toISOString()),
   },
 ]
 
