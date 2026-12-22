@@ -26,6 +26,7 @@ import {
   SELECT_CLASS,
   businessHoursValid,
 } from "./business-hours-editor";
+import { useUnsavedChanges } from "@/lib/unsaved-changes";
 
 const UNASSIGNED_PUSH_LABELS: Record<UnassignedPushTo, string> = {
   available: "Every available agent",
@@ -123,6 +124,7 @@ export function InboxSettings() {
       preferences,
     ],
   );
+  useUnsavedChanges(dirty);
 
   const disabled = profileLoading || !canEditSettings;
 

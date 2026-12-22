@@ -31,6 +31,7 @@ import { cn } from "@/lib/utils";
 import { AiKnowledge } from "./ai-knowledge";
 import { SettingsGroup } from "./settings-group";
 import { SettingsPanelHead } from "./settings-panel-head";
+import { useUnsavedChanges } from "@/lib/unsaved-changes";
 
 interface Credential {
   provider: AiProvider;
@@ -183,6 +184,7 @@ export function AiSettings() {
       enabled !== s.enabled
     );
   }, [state, provider, model, instructions, budgetCents, historyNum, consent, savedConsentValid, enabled]);
+  useUnsavedChanges(dirty);
 
   const formValid = modelValid && historyValid && instructionsValid && budgetCents !== null;
 

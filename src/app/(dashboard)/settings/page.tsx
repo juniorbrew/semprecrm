@@ -41,6 +41,7 @@ import {
   resolveSection,
   type SettingsSection,
 } from '@/components/settings/settings-sections';
+import { confirmDiscardChanges } from '@/lib/unsaved-changes';
 import '@/lib/i18n-chunks/d-settings';
 
 export default function SettingsPage() {
@@ -57,6 +58,8 @@ export default function SettingsPage() {
   const section = resolveSection(searchParams.get('tab'));
 
   const go = (next: SettingsSection) => {
+    // Switching section unmounts the open form: ask before dropping its edits.
+    if (next !== section && !confirmDiscardChanges()) return;
     const params = new URLSearchParams(searchParams.toString());
     params.set('tab', next);
     router.replace(`/settings?${params.toString()}`, { scroll: false });

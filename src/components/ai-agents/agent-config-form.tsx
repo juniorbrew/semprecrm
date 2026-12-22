@@ -23,6 +23,7 @@ import {
 } from "@/lib/ai/agents";
 import { AI_PROVIDER_LABELS, AI_SUGGESTED_MODELS, type AiProvider } from "@/lib/ai/providers";
 import { CHANNEL_LABEL, type TagOption } from "./agent-card";
+import { useUnsavedChanges } from "@/lib/unsaved-changes";
 
 /** Fields edited on the Configuração tab (mode / pause / enabled live in the operation bar). */
 const FORM_FIELDS = [
@@ -190,6 +191,7 @@ export function AgentConfigForm({
   const errors = useMemo(() => draftErrors(draft), [draft]);
   const shownErrors = tried ? errors : {};
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(draftFromAgent(agent)), [draft, agent]);
+  useUnsavedChanges(dirty);
   const zones = useMemo(() => timeZones(), []);
   const ro = !canEdit;
   // Booking needs the Agenda module; the server checks it again before each booking.

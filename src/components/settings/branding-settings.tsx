@@ -25,6 +25,7 @@ import { cn } from '@/lib/utils';
 import type { Language } from '@/lib/i18n';
 import { DANGER_TEXT_BUTTON, SettingsDangerZone, SettingsGroup } from './settings-group';
 import { SettingsPanelHead } from './settings-panel-head';
+import { useUnsavedChanges } from '@/lib/unsaved-changes';
 
 const COPY: Record<Language, { danger: string; restoreHint: string }> = {
   'pt-BR': {
@@ -100,6 +101,7 @@ export function BrandingSettings() {
     (normalizedColor ?? null) !== branding.primary_color ||
     pendingLogo !== null ||
     (removeLogo && branding.logo_url !== null);
+  useUnsavedChanges(dirty);
 
   const current: Branding = { app_name: branding.app_name, logo_url: branding.logo_url, primary_color: branding.primary_color };
   const canRestore = isBrandingActive(current) || dirty;

@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils';
 import { apiJson } from './api-webhooks-shared';
 import { SettingsChip } from './settings-chip';
 import { SettingsGroup } from './settings-group';
+import { useUnsavedChanges } from '@/lib/unsaved-changes';
 
 interface CapiSettings {
   dataset_id: string | null;
@@ -107,8 +108,6 @@ export function MetaCapiCard() {
     if (canEditSettings) void load();
   }, [canEditSettings, load]);
 
-  if (!canEditSettings) return null;
-
   const s = data?.settings ?? null;
   const hasToken = Boolean(s?.token_last4);
 
@@ -136,6 +135,8 @@ export function MetaCapiCard() {
   const codeBad = trimmed.code !== '' && !TEST_CODE_RE.test(trimmed.code);
   const dirty =
     trimmed.dataset !== (s?.dataset_id ?? '') || trimmed.token !== '' || trimmed.code !== (s?.test_event_code ?? '');
+  useUnsavedChanges(dirty);
+  if (!canEditSettings) return null;
 
   async function onSave() {
     const patch: Record<string, unknown> = { dataset_id: trimmed.dataset, test_event_code: trimmed.code };

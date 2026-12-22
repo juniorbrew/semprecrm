@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { LossReasonsSettings } from "./loss-reasons-settings";
 import { SettingsGroup } from "./settings-group";
 import { SettingsPanelHead } from "./settings-panel-head";
+import { useUnsavedChanges } from "@/lib/unsaved-changes";
 
 /**
  * Deals settings — account-wide default currency.
@@ -46,6 +47,7 @@ export function DealsSettings() {
   }
 
   const dirty = selected !== defaultCurrency;
+  useUnsavedChanges(dirty);
 
   async function handleSave() {
     if (!accountId || !dirty) return;
