@@ -21,7 +21,9 @@ import { MESSAGING_LABEL } from '@/lib/meta-messaging/channels'
 import { isWithinMessagingWindow } from '@/lib/meta-messaging/manual-send'
 import { MessagingSkipError } from '@/lib/meta-messaging/skip'
 import { pauseActiveFlowRuns } from '@/lib/flows/pause-on-agent'
+import { parseAccountPreferences } from '@/lib/account-preferences'
 import { accountIsWritable } from '@/lib/plans-server'
+import { withAgentName } from '@/lib/whatsapp/agent-name'
 import { conversationUrl } from '@/lib/push/notify'
 import { isPushConfigured, sendPushToUsers } from '@/lib/push/send'
 import { isWithinServiceWindow } from './schedule'
@@ -38,7 +40,8 @@ export interface ScheduledRow {
   content_text: string
 }
 
-export type SendScheduled = (row: ScheduledRow) => Promise<{ whatsapp_message_id: string }>
+/** `storedText`: the plain text for the thread when the customer gets the agent name line on top. */
+export type SendScheduled = (row: ScheduledRow, storedText?: string) => Promise<{ whatsapp_message_id: string }>
 
 export interface DispatchDeps {
   send?: SendScheduled
@@ -63,7 +66,7 @@ class Reject extends Error {
   }
 }
 
-const defaultSend: SendScheduled = (row) =>
+const defaultSend: SendScheduled = (row, storedText) =>
   engineSendText({
     accountId: row.account_id,
     userId: row.created_by,
@@ -71,6 +74,7 @@ const defaultSend: SendScheduled = (row) =>
     conversationId: row.conversation_id,
     contactId: row.contact_id,
     text: row.content_text,
+    storedText,
   })
 
 /** Checks that must hold at send time (the world changed since scheduling). */
@@ -79,14 +83,15 @@ export async function precheck(
   row: ScheduledRow,
   now: Date,
   findOtherActive: typeof findOtherActiveConversation,
-): Promise<void> {
+): Promise<{ authorName: string | null; channel: string | null }> {
   const { data: author } = await db
     .from('profiles')
-    .select('account_role')
+    .select('account_role, full_name')
     .eq('user_id', row.created_by)
     .eq('account_id', row.account_id)
     .maybeSingle()
   const role = (author as { account_role?: unknown } | null)?.account_role
+  const authorName = (author as { full_name?: string | null } | null)?.full_name ?? null
   if (!isAccountRole(role) || !hasMinRole(role, 'agent')) {
     throw new Reject('author_not_allowed', 'Quem agendou não pode mais enviar mensagens nesta conta.')
   }
@@ -131,7 +136,7 @@ export async function precheck(
         `A janela de 24 h do ${MESSAGING_LABEL[c.channel]} estava encerrada no horário do envio: só é possível responder até 24 h depois da última mensagem do cliente.`,
       )
     }
-    return
+    return { authorName, channel: c.channel }
   }
 
   if (c.channel !== 'qr' && !isWithinServiceWindow(c.last_customer_message_at, now)) {
@@ -140,6 +145,18 @@ export async function precheck(
       'A janela de 24 h do WhatsApp estava encerrada no horário do envio: só modelos aprovados podem ser enviados até o cliente responder de novo.',
     )
   }
+  return { authorName, channel: c.channel }
+}
+
+/**
+ * "Show the agent's name" on: the customer gets the author's first name on top, like a manual reply.
+ * shortcut: past 4096 chars with the name it goes without it; per-channel limits are not checked.
+ */
+async function scheduledOutText(db: SupabaseClient, row: ScheduledRow, authorName: string | null, channel: string | null): Promise<string> {
+  const { data } = await db.from('accounts').select('preferences').eq('id', row.account_id).maybeSingle()
+  if (!parseAccountPreferences((data as { preferences?: unknown } | null)?.preferences).show_agent_name) return row.content_text
+  const out = withAgentName(row.content_text, authorName, channel)
+  return out.length > 4096 ? row.content_text : out
 }
 
 /** A DB failure AFTER the provider accepted the message: it went out, never retry it. */
@@ -186,8 +203,9 @@ async function dispatchRow(db: SupabaseClient, row: ScheduledRow, now: Date, dep
         'A conta está em modo somente leitura (teste encerrado ou pagamento em atraso), então a mensagem não foi enviada. Regularize em Configurações → Plano e envie de novo.',
       )
     }
-    await precheck(db, row, now, deps.findOtherActive ?? findOtherActiveConversation)
-    const sent = await send(row)
+    const { authorName, channel } = await precheck(db, row, now, deps.findOtherActive ?? findOtherActiveConversation)
+    const outText = await scheduledOutText(db, row, authorName, channel)
+    const sent = outText === row.content_text ? await send(row) : await send({ ...row, content_text: outText }, row.content_text)
     // It is an agent's message: a running bot flow must yield, like on a manual send.
     await pauseActiveFlowRuns(row.account_id, row.contact_id, db)
     await writeOutcome(db, row.id, {

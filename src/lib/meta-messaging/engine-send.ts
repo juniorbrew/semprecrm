@@ -61,6 +61,8 @@ export interface EngineMessagingSendInput {
   apiRequestId?: string
   /** Conversation-list preview; defaults to the text. */
   preview?: string
+  /** Text kind only: text kept on the row and preview when it differs from what the customer gets (agent name line). */
+  storedText?: string
   now?: number
 }
 
@@ -136,7 +138,7 @@ export async function engineSendMessaging(
       }
     } else {
       const sent = await sendMessagingMessage(target, { text: input.content.text })
-      sentRows.push({ type: 'text', text: input.content.text, media: null, mid: sent.messageId })
+      sentRows.push({ type: 'text', text: input.storedText ?? input.content.text, media: null, mid: sent.messageId })
     }
   } catch (err) {
     const failure = classifyMetaSendError(kind, err)
@@ -176,7 +178,8 @@ export async function engineSendMessaging(
     await db
       .from('conversations')
       .update({
-        last_message_text: input.preview ?? (input.content.kind === 'text' ? input.content.text : `[${input.content.mediaType}]`),
+        last_message_text:
+          input.preview ?? (input.content.kind === 'text' ? (input.storedText ?? input.content.text) : `[${input.content.mediaType}]`),
         last_message_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       })

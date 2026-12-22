@@ -113,6 +113,14 @@ describe('engineSendMessaging', () => {
     expect(h.inserted[0]).toMatchObject({ sender_type: 'agent', sender_id: 'agent-7', origin: null, channel: 'messenger' })
   })
 
+  it('agent name line: Meta gets it, the row and the preview keep the plain text', async () => {
+    fetchMock.mockResolvedValueOnce(ok('mid.9'))
+    await engineSendMessaging(db, input({ origin: undefined, agentId: 'agent-7', content: { kind: 'text', text: 'Ana:\nolá' }, storedText: 'olá' }))
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).message.text).toBe('Ana:\nolá')
+    expect(h.inserted[0]).toMatchObject({ content_text: 'olá', sender_id: 'agent-7' })
+    expect(h.convUpdates[0]).toMatchObject({ last_message_text: 'olá' })
+  })
+
   it('stores the api idempotency claim and leaves the preview alone for a survey', async () => {
     fetchMock.mockImplementation(async () => ok('mid.3'))
     await engineSendMessaging(db, input({ origin: 'api', apiRequestId: 'req-1' }))

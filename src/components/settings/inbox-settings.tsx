@@ -328,7 +328,7 @@ export function InboxSettings() {
         <SettingsGroup
           title={t("Show the agent's name to the customer")}
           description={t(
-            "Each reply sent from the inbox reaches the customer with the name of the person answering on the first line, for example “*Ana:*”. The name comes from each person's profile. Templates, audio and automatic messages are sent unchanged.",
+            "Each reply sent from the inbox, scheduled ones included, reaches the customer with the first name of the person answering on the first line, for example “*Ana:*”. The name comes from each person's profile. Templates, audio and automatic messages are sent unchanged.",
           )}
           action={
             <Switch

@@ -577,12 +577,12 @@ describe('POST /api/whatsapp/send — opt-out / anonymised contacts', () => {
 })
 
 describe('POST /api/whatsapp/send — agent name (show_agent_name)', () => {
-  it('QR: the customer gets "*Ana Souza:*" on the first line, the stored row stays plain', async () => {
+  it('QR: the customer gets "*Ana:*" on the first line, the stored row stays plain', async () => {
     h.state.prefs = { show_agent_name: true }
     fetchMock.mockResolvedValueOnce(gatewayOk({ message_id: 'B-N1' }))
     const res = await POST(request({ conversation_id: 'conv-1', message_type: 'text', content_text: 'oi' }))
     expect(res.status).toBe(200)
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body).text).toBe('*Ana Souza:*\noi')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).text).toBe('*Ana:*\noi')
     expect(h.state.inserted[0]).toMatchObject({ content_text: 'oi' })
   })
 
@@ -596,7 +596,7 @@ describe('POST /api/whatsapp/send — agent name (show_agent_name)', () => {
     h.state.prefs = { show_agent_name: true }
     fetchMock.mockResolvedValueOnce(gatewayOk({ message_id: 'B-N3' }))
     await POST(request({ conversation_id: 'conv-1', message_type: 'image', media_url: OWN_MEDIA, content_text: 'legenda' }))
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body).media.caption).toBe('*Ana Souza:*\nlegenda')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).media.caption).toBe('*Ana:*\nlegenda')
   })
 
   it('official: text to Meta carries the name, the row and the conversation preview stay plain', async () => {
@@ -605,7 +605,7 @@ describe('POST /api/whatsapp/send — agent name (show_agent_name)', () => {
     h.meta.sendTextMessage.mockClear()
     const res = await POST(request({ conversation_id: 'conv-1', message_type: 'text', content_text: 'oi' }))
     expect(res.status).toBe(200)
-    expect(h.meta.sendTextMessage).toHaveBeenCalledWith(expect.objectContaining({ text: '*Ana Souza:*\noi' }))
+    expect(h.meta.sendTextMessage).toHaveBeenCalledWith(expect.objectContaining({ text: '*Ana:*\noi' }))
     expect(h.state.inserted[0]).toMatchObject({ content_text: 'oi' })
     expect(h.state.convUpdates.at(-1)).toMatchObject({ last_message_text: 'oi' })
   })

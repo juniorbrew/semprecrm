@@ -66,6 +66,7 @@ vi.mock('./admin-client', () => ({
 }))
 
 import { conversationChannel, engineSendViaQr } from '@/lib/whatsapp/qr-engine-send'
+import { sendTextMessage } from '@/lib/whatsapp/meta-api'
 import { AccountReadOnlyError } from '@/lib/billing/read-only'
 import { engineSendText, engineSendTemplate } from './meta-send'
 
@@ -147,6 +148,22 @@ describe('engineSendTemplate — webhook stub (migration 053)', () => {
     await expect(engineSendTemplate(ARGS)).rejects.toThrow(/Sync from Meta/)
     expect(h.sendTemplateMessage).not.toHaveBeenCalled()
     expect(h.inserts).toHaveLength(0)
+  })
+})
+
+describe('engineSendText — agent name line (scheduled message)', () => {
+  it('official: Meta gets the name line, the row and the preview keep the plain text', async () => {
+    await engineSendText({ accountId: 'acct-1', userId: 'u-1', conversationId: 'conv-1', contactId: 'c-1', text: '*Ana:*\noi', storedText: 'oi', agentId: 'u-1' })
+    expect(sendTextMessage).toHaveBeenCalledWith(expect.objectContaining({ text: '*Ana:*\noi' }))
+    expect(h.inserts.find((i) => i.table === 'messages')?.row).toMatchObject({ content_text: 'oi', sender_type: 'agent' })
+    expect(h.updates.find((u) => u.table === 'conversations')?.row).toMatchObject({ last_message_text: 'oi' })
+  })
+
+  it('QR: the stored text is handed to the gateway sender', async () => {
+    vi.mocked(conversationChannel).mockResolvedValueOnce('qr')
+    vi.mocked(engineSendViaQr).mockResolvedValueOnce({ whatsapp_message_id: 'w' })
+    await engineSendText({ accountId: 'acct-1', userId: 'u-1', conversationId: 'conv-1', contactId: 'c-1', text: '*Ana:*\noi', storedText: 'oi', agentId: 'u-1' })
+    expect(engineSendViaQr).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ text: '*Ana:*\noi', storedText: 'oi' }))
   })
 })
 
