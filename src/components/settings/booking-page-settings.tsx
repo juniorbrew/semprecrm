@@ -248,6 +248,11 @@ export function BookingPageSettings() {
             disabled={disabled}
           />
         </label>
+        {!noWhatsapp && hints.qr_number && (form.whatsapp_number ?? '').replace(/\D/g, '') !== hints.qr_number && (
+          <p role="status" className="mt-2 rounded-lg bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-300">
+            {t('This is not the connected WhatsApp ({number}). The code only arrives if this number is connected to SempreCRM.').replace('{number}', hints.qr_number)}
+          </p>
+        )}
         {noWhatsapp && (
           <p role="status" className="mt-2 rounded-lg bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-300">
             {hints.whatsapp_connected

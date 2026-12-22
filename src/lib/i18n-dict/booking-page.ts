@@ -39,4 +39,11 @@ export const DICT_BOOKING_PAGE: Record<string, string> = {
   'Changes allowed until (hours before)': 'Mudanças permitidas até (horas antes)',
   'Could not load.': 'Não foi possível carregar.',
   'Could not save.': 'Não foi possível salvar.',
+  'This is not the connected WhatsApp ({number}). The code only arrives if this number is connected to SempreCRM.':
+    'Este não é o WhatsApp conectado ({number}). O código só chega se este número estiver conectado ao SempreCRM.',
+  'Sign out of booking page': 'Desconectar da página de agendamento',
+  'Sign this customer out of the booking page on every device? They will need to confirm their phone or e-mail again.':
+    'Desconectar este cliente da página de agendamento em todos os aparelhos? Ele vai precisar confirmar o celular ou o e-mail de novo.',
+  'Customer signed out of the booking page': 'Cliente desconectado da página de agendamento',
+  'Could not sign the customer out': 'Não foi possível desconectar o cliente',
 }

@@ -1,10 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import { Download, Loader2, ShieldCheck, UserX } from 'lucide-react';
+import { Download, Loader2, LogOut, ShieldCheck, UserX } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { createClient } from '@/lib/supabase/client';
+import { useEntitlements } from '@/hooks/use-auth';
 import { useCan } from '@/hooks/use-can';
 import { useLanguage } from '@/hooks/use-language';
 import type { ConsentStatus, Contact } from '@/types';
@@ -67,6 +68,7 @@ export function ContactPrivacySection({
   const { t, language } = useLanguage();
   const canWrite = useCan('send-messages');
   const canAdmin = useCan('edit-settings');
+  const bookingPage = useEntitlements().modules.booking_page;
 
   const anonymized = !!contact.anonymized_at;
   // Marked but the scrub did not finish (migration 077): admins can re-run it.
@@ -77,6 +79,7 @@ export function ContactPrivacySection({
   const [dialogOpen, setDialogOpen] = useState(false);
   const [confirm, setConfirm] = useState('');
   const [anonymizing, setAnonymizing] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
   const consentKey = `${contact.id}|${contact.consent_status}`;
   const [seededConsentKey, setSeededConsentKey] = useState(consentKey);
@@ -134,6 +137,22 @@ export function ContactPrivacySection({
       toast.error(t('Could not export contact data'));
     } finally {
       setExporting(false);
+    }
+  }
+
+  async function signOutBooking() {
+    if (signingOut) return;
+    if (!window.confirm(t('Sign this customer out of the booking page on every device? They will need to confirm their phone or e-mail again.'))) return;
+    setSigningOut(true);
+    try {
+      const res = await fetch(`/api/contacts/${contact.id}/booking-logout`, { method: 'POST' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      toast.success(t('Customer signed out of the booking page'));
+    } catch (err) {
+      console.error('[privacy] booking sign-out failed:', err);
+      toast.error(t('Could not sign the customer out'));
+    } finally {
+      setSigningOut(false);
     }
   }
 
@@ -240,6 +259,19 @@ export function ContactPrivacySection({
             )}
             {t('Export data')}
           </Button>
+          {bookingPage && !anonymized && (
+            <Button
+              type="button"
+              variant="outline"
+              size={compact ? 'xs' : 'sm'}
+              onClick={() => void signOutBooking()}
+              disabled={signingOut}
+              className="gap-1.5"
+            >
+              {signingOut ? <Loader2 className="size-3.5 animate-spin" /> : <LogOut className="size-3.5" />}
+              {t('Sign out of booking page')}
+            </Button>
+          )}
           {(!anonymized || incomplete) && (
             <Button
               type="button"

@@ -431,6 +431,20 @@ export async function revokeSessions(db: SupabaseClient, session: BookingSession
   if (res.error) throw new Error(`revoke failed: ${res.error.code ?? 'unknown'}`)
 }
 
+/**
+ * Staff side of "sign out every device": ends the contact's WhatsApp sessions and every e-mail / Google identity
+ * already tied to that contact (lost phone, shared tablet). Same timestamps as revokeSessions.
+ */
+export async function revokeContactSessions(db: SupabaseClient, accountId: string, contactId: string, now: Date = new Date()): Promise<void> {
+  const at = now.toISOString()
+  const [wa, ids] = await Promise.all([
+    db.from('booking_session_revocations').upsert({ account_id: accountId, contact_id: contactId, revoked_before: at }),
+    db.from('booking_identities').update({ revoked_before: at }).eq('account_id', accountId).eq('contact_id', contactId),
+  ])
+  const err = wa.error ?? ids.error
+  if (err) throw new Error(`revoke failed: ${err.code ?? 'unknown'}`)
+}
+
 /** Creates or updates the identity of an e-mail / Google login; returns its id. */
 export async function upsertIdentity(
   db: SupabaseClient,
