@@ -2,7 +2,8 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
+/* The mode lives on <html data-mode> (see app/layout.tsx), not on a .dark class. */
+@custom-variant dark (&:where([data-mode="dark"], [data-mode="dark"] *));
 /* Pipelines board: fixed-height, per-column scrolling only when the
    viewport is wide enough for the KPI strip to stay on one row and
    tall enough to show a useful slice of each column. */
