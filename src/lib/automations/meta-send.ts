@@ -63,6 +63,8 @@ interface SendTextArgs {
    * manual reply, and never paced like an automation.
    */
   agentId?: string
+  /** Text kept on the message row and the list preview when it differs from what the customer gets (agent name line). */
+  storedText?: string
 }
 
 interface SendTemplateArgs {
@@ -110,6 +112,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       content: { kind: 'text', text: input.text },
       origin: input.agentId ? undefined : (input.origin ?? 'automation'),
       agentId: input.agentId,
+      storedText: input.storedText,
       apiRequestId: input.apiRequestId,
     })
   }
@@ -143,6 +146,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       conversationId: input.conversationId,
       contactId: input.contactId,
       text: input.text,
+      storedText: input.storedText,
       contentType: 'text',
       // A scheduled human message (agentId) is never paced, like a manual reply.
       ...(input.kind === 'text' && (input.priority || input.agentId)
@@ -256,7 +260,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
   // send rendered as an empty bubble (wacrm #483).
   const content_text =
     input.kind === 'text'
-      ? input.text
+      ? (input.storedText ?? input.text)
       : templateContentText(templateRow, input.params ?? [])
   const template_name = input.kind === 'template' ? input.templateName : null
 
@@ -289,7 +293,7 @@ async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: str
       last_message_text:
         input.kind === 'template'
           ? (content_text ?? `[template:${input.templateName}]`)
-          : input.text,
+          : (input.storedText ?? input.text),
       last_message_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })

@@ -10,8 +10,8 @@ const msg = (content_type: string, content_text: string | null = "oi") =>
 
 describe("agentNameHeader", () => {
   it("shows my own name on my replies and the teammate's on theirs", () => {
-    expect(agentNameHeader(msg("text"), you, "Bruno Lima")).toBe("Bruno Lima");
-    expect(agentNameHeader(msg("text"), ana, "Bruno Lima")).toBe("Ana Souza");
+    expect(agentNameHeader(msg("text"), you, "Bruno Lima")).toBe("Bruno");
+    expect(agentNameHeader(msg("text"), ana, "Bruno Lima")).toBe("Ana");
   });
 
   it("covers captions, not bare media, audio or templates", () => {

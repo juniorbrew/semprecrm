@@ -118,6 +118,8 @@ export interface EngineQrSendInput {
   templateName?: string | null
   /** Conversation-list preview; defaults to `text`. */
   preview?: string
+  /** Text kept on the message row when it differs from what the customer gets (agent name line). */
+  storedText?: string
   /** Which engine sent it — drives the bubble's sender label (migration 059). */
   origin?: 'automation' | 'flow' | 'ai' | 'csat' | 'api'
   /** Public API idempotency claim (migration 093): lets a crashed send be matched to its message. */
@@ -190,7 +192,7 @@ export async function engineSendViaQr(
     ...(input.agentId ? { sender_id: input.agentId } : {}),
     origin: input.origin ?? null,
     content_type: input.contentType,
-    content_text: input.text ?? input.media?.caption ?? null,
+    content_text: input.storedText ?? input.text ?? input.media?.caption ?? null,
     media_url: input.media?.url ?? null,
     template_name: input.templateName ?? null,
     message_id,
@@ -215,7 +217,7 @@ export async function engineSendViaQr(
   await db
     .from('conversations')
     .update({
-      last_message_text: input.preview ?? input.text ?? `[${input.contentType}]`,
+      last_message_text: input.preview ?? input.storedText ?? input.text ?? `[${input.contentType}]`,
       last_message_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })

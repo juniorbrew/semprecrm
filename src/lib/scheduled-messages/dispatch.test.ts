@@ -17,7 +17,7 @@ vi.mock('@/lib/push/notify', () => ({ conversationUrl: (id: string) => `/inbox?c
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-import { DISPATCH_BATCH, runScheduledDispatch, type ScheduledRow } from './dispatch'
+import { DISPATCH_BATCH, runScheduledDispatch, type ScheduledRow, type SendScheduled } from './dispatch'
 
 type R = Record<string, unknown>
 
@@ -29,6 +29,7 @@ function makeDb(seed: {
   profiles?: R[]
   conversations?: R[]
   contacts?: R[]
+  accounts?: R[]
   claimError?: { code?: string; message: string }
 }) {
   const t = {
@@ -38,6 +39,7 @@ function makeDb(seed: {
       { id: 'c1', account_id: 'a1', status: 'open', channel: 'official', last_customer_message_at: new Date(NOW.getTime() - HOUR).toISOString() },
     ],
     contacts: seed.contacts ?? [{ id: 'k1', account_id: 'a1', anonymized_at: null }],
+    accounts: seed.accounts ?? [{ id: 'a1', preferences: {} }],
   } as Record<string, R[]>
   const rpcCalls: R[] = []
 
@@ -106,7 +108,7 @@ const sched = (over: R = {}): R => ({
   ...over,
 })
 
-const okSend = () => vi.fn(async (row: ScheduledRow) => ({ whatsapp_message_id: `wamid.${row.id}` }))
+const okSend = () => vi.fn<SendScheduled>(async (row) => ({ whatsapp_message_id: `wamid.${row.id}` }))
 const noOther = vi.fn(async () => null)
 
 describe('runScheduledDispatch', () => {
@@ -124,6 +126,43 @@ describe('runScheduledDispatch', () => {
     expect(send.mock.calls[0][0]).toMatchObject({ created_by: 'u1', content_text: 'Olá! Seu pedido saiu.' })
     expect(t.scheduled_messages[0]).toMatchObject({ status: 'sent', wa_message_id: 'wamid.s1', sent_at: NOW.toISOString() })
     expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('agent name on: the customer gets the first name on top, the thread keeps the plain text', async () => {
+    const { db } = makeDb({
+      scheduled: [sched()],
+      profiles: [{ user_id: 'u1', account_id: 'a1', account_role: 'agent', full_name: 'Ana Souza' }],
+      accounts: [{ id: 'a1', preferences: { show_agent_name: true } }],
+    })
+    const send = okSend()
+    await runScheduledDispatch(db, { now: NOW, send, findOtherActive: noOther })
+    expect(send.mock.calls[0][0]).toMatchObject({ content_text: '*Ana:*\nOlá! Seu pedido saiu.' })
+    expect(send.mock.calls[0][1]).toBe('Olá! Seu pedido saiu.')
+  })
+
+  it('agent name on but the name would pass the Instagram limit: goes without the name', async () => {
+    const text = 'a'.repeat(998)
+    const { db } = makeDb({
+      scheduled: [sched({ content_text: text })],
+      profiles: [{ user_id: 'u1', account_id: 'a1', account_role: 'agent', full_name: 'Ana Souza' }],
+      conversations: [{ id: 'c1', account_id: 'a1', status: 'open', channel: 'instagram', last_customer_message_at: new Date(NOW.getTime() - HOUR).toISOString() }],
+      accounts: [{ id: 'a1', preferences: { show_agent_name: true } }],
+    })
+    const send = okSend()
+    await runScheduledDispatch(db, { now: NOW, send, findOtherActive: noOther })
+    expect(send.mock.calls[0][0]).toMatchObject({ content_text: text })
+    expect(send.mock.calls[0][1]).toBeUndefined()
+  })
+
+  it('agent name off (or no name): plain text, nothing extra to store', async () => {
+    const { db } = makeDb({
+      scheduled: [sched()],
+      profiles: [{ user_id: 'u1', account_id: 'a1', account_role: 'agent', full_name: 'Ana Souza' }],
+    })
+    const send = okSend()
+    await runScheduledDispatch(db, { now: NOW, send, findOtherActive: noOther })
+    expect(send.mock.calls[0][0]).toMatchObject({ content_text: 'Olá! Seu pedido saiu.' })
+    expect(send.mock.calls[0][1]).toBeUndefined()
   })
 
   it('pauses the contact\'s active flow runs after a scheduled agent message goes out, and only then', async () => {

@@ -4,7 +4,7 @@ import { cleanAgentName, withAgentName } from './agent-name'
 
 describe('withAgentName', () => {
   it('puts the name in bold above the text on WhatsApp channels', () => {
-    expect(withAgentName('Olá!', 'Ana Souza', 'whatsapp')).toBe('*Ana Souza:*\nOlá!')
+    expect(withAgentName('Olá!', 'Ana Souza', 'whatsapp')).toBe('*Ana:*\nOlá!')
     expect(withAgentName('Olá!', 'Ana', 'qr')).toBe('*Ana:*\nOlá!')
     expect(withAgentName('Olá!', 'Ana', null)).toBe('*Ana:*\nOlá!')
   })
@@ -21,8 +21,10 @@ describe('withAgentName', () => {
     expect(withAgentName('', 'Ana', 'whatsapp')).toBe('')
   })
 
-  it('strips formatting marks and line breaks from the name and caps its length', () => {
-    expect(cleanAgentName(' *Ana*\n_Maria_ ')).toBe('Ana Maria')
+  it('keeps only the first name, without formatting marks, and caps its length', () => {
+    expect(cleanAgentName(' *Ana*\n_Maria_ ')).toBe('Ana')
+    expect(cleanAgentName('Ana Maria Souza')).toBe('Ana')
+    expect(cleanAgentName('*_*')).toBe('')
     expect(cleanAgentName('a'.repeat(60))).toHaveLength(40)
   })
 })

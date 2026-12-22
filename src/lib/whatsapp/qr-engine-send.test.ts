@@ -176,6 +176,28 @@ describe('engineSendViaQr', () => {
     expect(state.inserted[0]).toMatchObject({ sender_type: 'agent', sender_id: 'user-9', origin: null, channel: 'qr' })
   })
 
+  it('agent name line: the gateway gets it, the row and the preview keep the plain text', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ message_id: 'B-3' }), { status: 200 }))
+    const state = {
+      channel: 'qr',
+      contact: { id: 'c-1', phone: '5511999990000' },
+      inserted: [] as Record<string, unknown>[],
+      updates: [] as Record<string, unknown>[],
+    }
+    await engineSendViaQr(makeDb(state), {
+      accountId: 'acct-1',
+      conversationId: 'conv-1',
+      contactId: 'c-1',
+      text: '*Ana:*\nAgendada',
+      storedText: 'Agendada',
+      contentType: 'text',
+      agentId: 'user-9',
+    })
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).text).toBe('*Ana:*\nAgendada')
+    expect(state.inserted[0]).toMatchObject({ content_text: 'Agendada' })
+    expect(state.updates[0]).toMatchObject({ last_message_text: 'Agendada' })
+  })
+
   it('refuses a conversation outside the account/contact before sending', async () => {
     // No conversation row matches id + account_id + contact_id.
     const state = { contact: { id: 'c-1', phone: '5511999990000' }, inserted: [], updates: [] }
