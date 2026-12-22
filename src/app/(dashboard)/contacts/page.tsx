@@ -52,6 +52,7 @@ import { GatedButton } from '@/components/ui/gated-button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { applyOriginFilter, hasOriginFilter, ORIGIN_EMBED } from '@/lib/lead-origins/filter';
 import { channelLabel, ORIGIN_CHANNELS, type OriginChannel } from '@/lib/lead-origins';
+import { contactListQuery, readContactListFilters } from '@/lib/contacts/list-filters';
 import '@/lib/i18n-chunks/d-contacts';
 
 const PAGE_SIZE = 25;
@@ -124,14 +125,23 @@ export default function ContactsPage() {
 
   const [contacts, setContacts] = useState<ContactWithTags[]>([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [page, setPage] = useState(0);
+  // Filters start from the URL and are written back to it, so switching tabs
+  // or reloading keeps them.
+  const [initialFilters] = useState(() => readContactListFilters(searchParams));
+  const [search, setSearch] = useState(initialFilters.search);
+  const [page, setPage] = useState(initialFilters.page);
   const [totalCount, setTotalCount] = useState(0);
   // "Descadastrados" — only contacts with opted_out_at set (migration 030).
-  const [optedOutOnly, setOptedOutOnly] = useState(false);
+  const [optedOutOnly, setOptedOutOnly] = useState(initialFilters.optedOutOnly);
   // Origin of the first touch (migration 109): channel and ad / campaign text.
-  const [originChannel, setOriginChannel] = useState<OriginChannel | ''>('');
-  const [originText, setOriginText] = useState('');
+  const [originChannel, setOriginChannel] = useState<OriginChannel | ''>(initialFilters.originChannel);
+  const [originText, setOriginText] = useState(initialFilters.originText);
+  useEffect(() => {
+    const current = window.location.search.replace(/^\?/, '');
+    const next = contactListQuery(current, { search, optedOutOnly, originChannel, originText, page });
+    if (next === current) return;
+    window.history.replaceState(null, '', next ? `?${next}` : window.location.pathname);
+  }, [search, optedOutOnly, originChannel, originText, page]);
 
   // Modals
   const [formOpen, setFormOpen] = useState(false);
