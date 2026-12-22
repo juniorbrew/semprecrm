@@ -33,7 +33,8 @@ describe('runRetentionPurge', () => {
         { id: 'h-new', created_at: daysAgo(10), last_customer_words: 'oi' },
       ],
       booking_phone_checks: [
-        { id: 'pc-expired', expires_at: daysAgo(0.01) },
+        { id: 'pc-expired', expires_at: daysAgo(0.1) },
+        { id: 'pc-grace', expires_at: daysAgo(0.01) },
         { id: 'pc-open', expires_at: new Date(NOW.getTime() + 600_000).toISOString() },
       ],
     })
@@ -50,7 +51,7 @@ describe('runRetentionPurge', () => {
       audit_log: 0,
       booking_phone_checks: 1,
     })
-    expect(tables.booking_phone_checks.map((r) => r.id)).toEqual(['pc-open'])
+    expect(tables.booking_phone_checks.map((r) => r.id)).toEqual(['pc-grace', 'pc-open'])
     expect(tables.flow_runs.map((r) => r.id)).toEqual(['fr-recent', 'fr-active'])
     expect(tables.ai_reply_jobs.map((r) => r.id)).toEqual(['j-queued', 'j-new'])
     expect(tables.csat_jobs.map((r) => r.id)).toEqual([2])
