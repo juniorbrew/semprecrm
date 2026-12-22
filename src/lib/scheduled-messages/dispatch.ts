@@ -18,7 +18,7 @@ import { hasMinRole, isAccountRole } from '@/lib/auth/roles'
 import { findOtherActiveConversation } from '@/lib/conversations/find-by-contact'
 import { engineSendText } from '@/lib/automations/meta-send'
 import { MESSAGING_LABEL } from '@/lib/meta-messaging/channels'
-import { isWithinMessagingWindow } from '@/lib/meta-messaging/manual-send'
+import { isWithinMessagingWindow, textTooLong } from '@/lib/meta-messaging/manual-send'
 import { MessagingSkipError } from '@/lib/meta-messaging/skip'
 import { pauseActiveFlowRuns } from '@/lib/flows/pause-on-agent'
 import { parseAccountPreferences } from '@/lib/account-preferences'
@@ -150,13 +150,14 @@ export async function precheck(
 
 /**
  * "Show the agent's name" on: the customer gets the author's first name on top, like a manual reply.
- * shortcut: past 4096 chars with the name it goes without it; per-channel limits are not checked.
+ * If the name would push the text past the channel's limit, it goes without the name (it was valid when scheduled).
  */
 async function scheduledOutText(db: SupabaseClient, row: ScheduledRow, authorName: string | null, channel: string | null): Promise<string> {
   const { data } = await db.from('accounts').select('preferences').eq('id', row.account_id).maybeSingle()
   if (!parseAccountPreferences((data as { preferences?: unknown } | null)?.preferences).show_agent_name) return row.content_text
   const out = withAgentName(row.content_text, authorName, channel)
-  return out.length > 4096 ? row.content_text : out
+  const tooLong = channel === 'instagram' || channel === 'messenger' ? textTooLong(channel, out) : out.length > 4096
+  return tooLong ? row.content_text : out
 }
 
 /** A DB failure AFTER the provider accepted the message: it went out, never retry it. */

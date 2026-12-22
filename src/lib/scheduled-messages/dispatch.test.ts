@@ -140,6 +140,20 @@ describe('runScheduledDispatch', () => {
     expect(send.mock.calls[0][1]).toBe('Olá! Seu pedido saiu.')
   })
 
+  it('agent name on but the name would pass the Instagram limit: goes without the name', async () => {
+    const text = 'a'.repeat(998)
+    const { db } = makeDb({
+      scheduled: [sched({ content_text: text })],
+      profiles: [{ user_id: 'u1', account_id: 'a1', account_role: 'agent', full_name: 'Ana Souza' }],
+      conversations: [{ id: 'c1', account_id: 'a1', status: 'open', channel: 'instagram', last_customer_message_at: new Date(NOW.getTime() - HOUR).toISOString() }],
+      accounts: [{ id: 'a1', preferences: { show_agent_name: true } }],
+    })
+    const send = okSend()
+    await runScheduledDispatch(db, { now: NOW, send, findOtherActive: noOther })
+    expect(send.mock.calls[0][0]).toMatchObject({ content_text: text })
+    expect(send.mock.calls[0][1]).toBeUndefined()
+  })
+
   it('agent name off (or no name): plain text, nothing extra to store', async () => {
     const { db } = makeDb({
       scheduled: [sched()],

@@ -7,7 +7,7 @@ const MAX_NAME = 40
 /** The agent's first name (owner's choice), safe inside WhatsApp bold markers: no *_~` and no line breaks. */
 export function cleanAgentName(raw: unknown): string {
   if (typeof raw !== 'string') return ''
-  const first = raw.replace(/[*_~`]/g, ' ').trim().split(/\s+/)[0] ?? ''
+  const first = raw.replace(/[*_~`]/g, '').trim().split(/\s+/)[0] ?? ''
   return [...first].slice(0, MAX_NAME).join('')
 }
 
