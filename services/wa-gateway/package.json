@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@hapi/boom": "^10.0.1",
-    "@hono/node-server": "^1.13.7",
+    "@hono/node-server": "^2.1.13",
     "@supabase/supabase-js": "^2.116.0",
     "@whiskeysockets/baileys": "7.0.0-rc14",
     "hono": "^4.13.7",
