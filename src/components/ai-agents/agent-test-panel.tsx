@@ -1,15 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useLanguage } from "@/hooks/use-language";
 import { AGENT_LIMITS } from "@/lib/ai/agents";
 import { LAB_LIMITS, LAB_SCENARIOS } from "@/lib/ai/lab-scenarios";
+import { AgentEvaluationPanel } from "./agent-evaluation-panel";
 
 /** Response of POST /api/ai/agents/:id/test. */
 export interface AgentTestResult {
@@ -21,6 +23,8 @@ export interface AgentTestResult {
   cost_cents: number;
   latency_ms: number;
   knowledge: { title: string }[];
+  evaluation_receipt?: string;
+  evaluation_expires_at?: string;
 }
 
 export function AgentTestResultView({ result }: { result: AgentTestResult }) {
@@ -99,6 +103,10 @@ function ScenarioCriteria({ scenarioId }: { scenarioId: string }) {
 
 /** The Teste tab: a made-up customer message → what the agent would answer. */
 export function AgentTestPanel({ agentId, canTest }: { agentId: string; canTest: boolean }) {
+  return <AgentTestPanelContent key={agentId} agentId={agentId} canTest={canTest} />;
+}
+
+function AgentTestPanelContent({ agentId, canTest }: { agentId: string; canTest: boolean }) {
   const { t } = useLanguage();
   const [scenarioId, setScenarioId] = useState("");
   const [message, setMessage] = useState("");
@@ -106,18 +114,30 @@ export function AgentTestPanel({ agentId, canTest }: { agentId: string; canTest:
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AgentTestResult | null>(null);
+  const [prepareEvaluation, setPrepareEvaluation] = useState(false);
+  const [resultScenario, setResultScenario] = useState("");
+  const inputRevision = useRef(0);
+
+  function invalidateResult() {
+    inputRevision.current++;
+    setResult(null);
+  }
 
   async function run() {
     if (!message.trim()) return setError("Type a customer message to test (up to 1000 characters).");
     setRunning(true);
     setError(null);
+    setResult(null);
+    setResultScenario(scenarioId);
+    const revision = inputRevision.current;
     try {
       const res = await fetch(`/api/ai/agents/${agentId}/test`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message, customer_name: customer }),
+        body: JSON.stringify({ message, customer_name: customer, ...(prepareEvaluation ? { prepare_evaluation: true, scenario_id: scenarioId } : {}) }),
       });
       const body = (await res.json().catch(() => null)) as (AgentTestResult & { error?: string }) | null;
+      if (revision !== inputRevision.current) return;
       if (!res.ok) {
         return setError(
           res.status === 429
@@ -127,7 +147,7 @@ export function AgentTestPanel({ agentId, canTest }: { agentId: string; canTest:
       }
       setResult(body);
     } catch {
-      setError("Could not generate the suggestion. Try again.");
+      if (revision === inputRevision.current) setError("Could not generate the suggestion. Try again.");
     } finally {
       setRunning(false);
     }
@@ -147,7 +167,9 @@ export function AgentTestPanel({ agentId, canTest }: { agentId: string; canTest:
           <select
             id="agent-test-scenario"
             value={scenarioId}
+            disabled={running}
             onChange={(e) => {
+              invalidateResult();
               setScenarioId(e.target.value);
               const scenario = LAB_SCENARIOS.find((s) => s.id === e.target.value);
               if (scenario) setMessage(scenario.message);
@@ -168,7 +190,8 @@ export function AgentTestPanel({ agentId, canTest }: { agentId: string; canTest:
             id="agent-test-customer"
             value={customer}
             maxLength={AGENT_LIMITS.testNameMaxChars}
-            onChange={(e) => setCustomer(e.target.value)}
+            disabled={running}
+            onChange={(e) => { invalidateResult(); setCustomer(e.target.value); }}
           />
         </div>
         <div className="space-y-2">
@@ -178,7 +201,8 @@ export function AgentTestPanel({ agentId, canTest }: { agentId: string; canTest:
             value={message}
             rows={4}
             maxLength={AGENT_LIMITS.testMessageMaxChars}
-            onChange={(e) => setMessage(e.target.value)}
+            disabled={running}
+            onChange={(e) => { invalidateResult(); setMessage(e.target.value); }}
             placeholder={t("E.g.: Do you deliver on Sundays?")}
           />
         </div>
@@ -186,6 +210,12 @@ export function AgentTestPanel({ agentId, canTest }: { agentId: string; canTest:
           <p role="alert" className="text-sm text-destructive">
             {t(error)}
           </p>
+        ) : null}
+        {canTest ? (
+          <label className="flex items-start gap-2 text-sm text-foreground">
+            <Checkbox checked={prepareEvaluation} disabled={running} onCheckedChange={(v) => { invalidateResult(); setPrepareEvaluation(v === true); }} />
+            <span>{t("Prepare this test for evaluation")}<span className="mt-1 block text-sm text-muted-foreground">{t("Only save fictional data. A saved evaluation includes your message, the answer and the agent's instructions; only your company's admins can read it. Preparing alone does not save it.")}</span></span>
+          </label>
         ) : null}
         {canTest ? (
           <Button disabled={running} onClick={() => void run()}>
@@ -198,13 +228,14 @@ export function AgentTestPanel({ agentId, canTest }: { agentId: string; canTest:
       </section>
       <section className="space-y-4 border-t border-border pt-6" aria-live="polite">
         <h2 className="text-base font-semibold text-foreground">{t("Result")}</h2>
-        <ScenarioCriteria scenarioId={scenarioId} />
+        <ScenarioCriteria scenarioId={result ? resultScenario : scenarioId} />
         {result ? (
           <AgentTestResultView result={result} />
         ) : (
           <p className="text-sm text-muted-foreground">{t("Run a test to see the answer here.")}</p>
         )}
       </section>
+      {canTest ? <AgentEvaluationPanel key={agentId} agentId={agentId} prepared={result?.evaluation_receipt && result.evaluation_expires_at ? { receipt: result.evaluation_receipt, expiresAt: result.evaluation_expires_at } : null} /> : null}
     </div>
   );
 }
